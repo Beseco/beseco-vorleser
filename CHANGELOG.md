@@ -2,6 +2,10 @@
 
 Alle nennenswerten Änderungen an Hedgie (bis 0.5 „Vorleser“). Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.7.3 – 2026-12-10
+
+- Behoben: Windows-Stimmen lasen auf manchen PCs stumm vor. Die Markierung lief mit, aber es war nichts zu hören. Ursache war ein fest eingetragenes Ausgabegerät in den Windows-Spracheinstellungen, das Software wie Oculus auf ihr virtuelles Audiogerät setzt. Windows-Stimmen geben jetzt wie die KI-Stimmen immer auf dem Windows-Standardgerät aus
+
 ## 0.7.2 – 2026-12-10
 
 - Behoben: Mit Windows-Stimmen lief das Vorlesen manchmal scheinbar weiter (Markierung wanderte mit), war aber nicht zu hören. Das passierte, wenn Windows inzwischen auf ein anderes Ausgabegerät umgeschaltet hatte, etwa beim An- oder Abstecken eines Headsets, über Bluetooth, Dockingstation oder Remotedesktop. Hedgie verbindet sich jetzt bei jedem Vorlesen mit dem aktuellen Standardgerät

@@ -8,11 +8,12 @@ use windows::Win32::Globalization::{
     LOCALE_SNATIVEDISPLAYNAME,
 };
 use windows::Win32::Media::Speech::{
-    ISpObjectToken, ISpObjectTokenCategory, ISpVoice, ISpeechFileStream, SSFMCreateForWrite,
-    SpFileStream, SpObjectTokenCategory, SpVoice,
+    ISpMMSysAudio, ISpObjectToken, ISpObjectTokenCategory, ISpVoice, ISpeechFileStream, SSFMCreateForWrite,
+    SpFileStream, SpMMAudioOut, SpObjectTokenCategory, SpVoice,
     SPEI_END_INPUT_STREAM, SPEI_RESERVED1, SPEI_RESERVED2, SPEI_WORD_BOUNDARY, SPEVENT, SPF_ASYNC, SPF_IS_NOT_XML,
     SPF_PURGEBEFORESPEAK, SPVOICESTATUS,
 };
+use windows::Win32::Media::Audio::WAVE_MAPPER;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 
 use crate::i18n::t;
@@ -179,13 +180,12 @@ impl Tts {
         // Die alte Ausgabe vollständig beenden, sonst kämen ihre restlichen Ereignisse (bis hin
         // zum Ende) noch an und würden der neuen zugerechnet.
         self.stop();
-        // SAPI bindet sich beim ersten Sprechen an das damalige Standard-Ausgabegerät und bleibt
-        // dabei, auch wenn Windows inzwischen umgeschaltet hat (Headset, Bluetooth, Dock,
-        // Remotedesktop). Dann läuft die Ausgabe samt Mitlesen weiter, ist aber nicht zu hören.
-        // Deshalb vor jedem Vorlesen neu mit dem aktuellen Standardgerät verbinden.
-        unsafe {
-            let _ = self.voice.SetOutput(None::<&windows::core::IUnknown>, true);
-        }
+        // Vor jedem Vorlesen neu mit dem aktuellen Windows-Standardgerät verbinden, wie bei den
+        // KI-Stimmen. Sonst gibt SAPI auf einem Gerät aus, das niemand hört: auf dem, das beim
+        // ersten Sprechen Standard war (Headset, Bluetooth, Dock, Remotedesktop gewechselt), oder
+        // auf dem fest eingetragenen Gerät der Windows-Spracheinstellungen, das Software wie
+        // Oculus auf ihr virtuelles Gerät setzt. Mitlesen läuft dann weiter, Ton gibt es keinen.
+        self.use_default_device();
         let text = HSTRING::from(text);
         let flags = (SPF_ASYNC.0 | SPF_PURGEBEFORESPEAK.0 | SPF_IS_NOT_XML.0) as u32;
         let mut stream = 0;
@@ -269,6 +269,21 @@ impl Tts {
                 .and_then(|()| status.hrLastResult.ok())
         };
         Progress { word, finished: Some(result) }
+    }
+
+    fn use_default_device(&mut self) {
+        unsafe {
+            let audio: Result<ISpMMSysAudio> = CoCreateInstance(&SpMMAudioOut, None, CLSCTX_ALL);
+            let bound = audio
+                .and_then(|audio| {
+                    audio.SetDeviceId(WAVE_MAPPER)?;
+                    Ok(audio)
+                })
+                .and_then(|audio| self.voice.SetOutput(&audio, true));
+            if bound.is_err() {
+                let _ = self.voice.SetOutput(None::<&windows::core::IUnknown>, true);
+            }
+        }
     }
 
     // SAPI zählt Pausen mit, deshalb genau ein Resume pro Pause.
@@ -481,6 +496,23 @@ mod tests {
         assert!(matches!(end.finished, Some(Ok(()))));
         // Das letzte gemeldete Wort ist "Satz" am Ende des Textes.
         assert_eq!(end.word, Some((21, 4)));
+    }
+
+    /// Probe von Hand: spricht einige Sekunden leise; währenddessen in der Lautstärkemischung
+    /// prüfen, dass der Ton auf dem Windows-Standardgerät läuft. `cargo test speaks_on_default -- --ignored`
+    #[test]
+    #[ignore]
+    fn speaks_on_default_device() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let mut tts = Tts::new().expect("SAPI nicht verfügbar");
+        if let Some(id) = tts.voices().iter().find(|v| v.token.is_some()).map(|v| v.id.clone()) {
+            assert!(tts.set_voice(&id));
+        }
+        tts.set_volume(15);
+        tts.speak("Dies ist ein Test der Ausgabe auf dem Standardgerät. Er dauert ein paar Sekunden.").unwrap();
+        unsafe { tts.voice.WaitUntilDone(20000).unwrap() };
     }
 
     /// Probe von Hand: Melden auch die Online-Stimmen Wortgrenzen? `cargo test -- --ignored --nocapture`
