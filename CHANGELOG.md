@@ -2,7 +2,9 @@
 
 Alle nennenswerten Änderungen an Hedgie (bis 0.5 „Vorleser“). Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
-## 0.7.2 – 2026-11-12
+## 0.7.2 – 2026-12-10
+
+- Behoben: Mit Windows-Stimmen lief das Vorlesen manchmal scheinbar weiter (Markierung wanderte mit), war aber nicht zu hören. Das passierte, wenn Windows inzwischen auf ein anderes Ausgabegerät umgeschaltet hatte, etwa beim An- oder Abstecken eines Headsets, über Bluetooth, Dockingstation oder Remotedesktop. Hedgie verbindet sich jetzt bei jedem Vorlesen mit dem aktuellen Standardgerät
 
 - **Neue Einstellungen:** übersichtlich in fünf Seiten mit Navigation links – Vorlesen, Diktieren, KI-Assistent, Tastenkürzel, Allgemein. Die bisherigen „KI-Einstellungen“ sind dort aufgegangen (Seite KI-Assistent, mit KI-Check „Dieser PC“). Neu einstellbar: Mikrofon, Spracherkennung, automatische Korrektur nach dem Diktat, Korrekturstufe und eigene Anweisung, Mit Windows starten. Öffnen mit Strg+, oder Extras → Einstellungen
 - **Aufgeräumte Menüs:** In der Menüleiste stehen nur noch Befehle. „Stimme“ ist unter „Wiedergabe“ gewandert; Schalter wie Mikrofon, Füllwörter, Mini-Pille, Autostart und Officeassistent stehen jetzt in den Einstellungen. Auch das Menü im Infobereich ist kürzer

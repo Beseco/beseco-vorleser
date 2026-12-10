@@ -179,6 +179,13 @@ impl Tts {
         // Die alte Ausgabe vollständig beenden, sonst kämen ihre restlichen Ereignisse (bis hin
         // zum Ende) noch an und würden der neuen zugerechnet.
         self.stop();
+        // SAPI bindet sich beim ersten Sprechen an das damalige Standard-Ausgabegerät und bleibt
+        // dabei, auch wenn Windows inzwischen umgeschaltet hat (Headset, Bluetooth, Dock,
+        // Remotedesktop). Dann läuft die Ausgabe samt Mitlesen weiter, ist aber nicht zu hören.
+        // Deshalb vor jedem Vorlesen neu mit dem aktuellen Standardgerät verbinden.
+        unsafe {
+            let _ = self.voice.SetOutput(None::<&windows::core::IUnknown>, true);
+        }
         let text = HSTRING::from(text);
         let flags = (SPF_ASYNC.0 | SPF_PURGEBEFORESPEAK.0 | SPF_IS_NOT_XML.0) as u32;
         let mut stream = 0;
