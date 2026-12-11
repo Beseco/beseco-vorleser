@@ -49,7 +49,8 @@ Ein eigener Eintrag im normalen Rechtsklick-Menü fremder Programme ist unter Wi
 - **Immer im Vordergrund:** das Fenster bleibt auf Wunsch über anderen Fenstern (Extras)
 - **Stimmen:** alle installierten Windows-Stimmen, nach Sprache gruppiert; englischer Text wird automatisch mit einer englischen Stimme gelesen, deutscher mit einer deutschen (abschaltbar)
 - **Textbereinigung:** fügt umbrochene PDF-Zeilen zusammen, hebt Silbentrennung auf, kürzt Links
-- **Audio-Export:** Text als MP3- oder WAV-Datei speichern
+- **Audio-Export:** Text als MP3- oder WAV-Datei speichern; Bücher und lange Dokumente auch kapitelweise (Datei → Kapitel einzeln als MP3 speichern), je Kapitel eine Datei „Name - 01 - Kapiteltitel.mp3“ mit Titel, Album und Nummer als ID3-Tag
+- **Hörbuch-Modus:** Hedgie erkennt Kapitel – in EPUBs aus dem Inhaltsverzeichnis, in Word und OpenDocument an den Überschriften (Ebene 1–3), in HTML an h1–h3, in PDFs an den Lesezeichen. Sie stehen im Menü „Gehe zu“; Alt+Bild ab / Alt+Bild auf springt zum nächsten bzw. vorigen Kapitel. Mit Strg+D setzt du Lesezeichen, die im selben Menü stehen. Beim erneuten Öffnen einer Datei geht es dort weiter, wo du aufgehört hast
 - **Autostart:** auf Wunsch mit Windows starten
 - **Hell oder dunkel:** folgt Windows oder fest auf „Hell“ bzw. „Dunkel“ (Extras → Einstellungen → Allgemein → Design)
 - **Navigation und Weiterlesen:** Alt+← / Alt+→ springt satzweise, F5 liest ab der Schreibmarke, nach Stopp und nach einem Neustart geht es an derselben Stelle weiter
@@ -120,7 +121,7 @@ Hedgie sammelt keine Daten. Ins Internet geht Hedgie nur in zwei Fällen: bei de
 
 Zum Auslesen der Markierung nutzt Hedgie die Bedienungshilfen-Schnittstelle von Windows. Wo das nicht geht, kopiert es den Text kurz über die Zwischenablage und stellt deren vorherigen Inhalt wieder her.
 
-Einstellungen liegen in `%APPDATA%\Vorleser\settings.ini`. Damit es später an derselben Stelle weitergeht, merkt sich Hedgie beim Beenden den Text des Fensters in `%APPDATA%\Vorleser\letzter-text.txt`; das lässt sich in den Einstellungen abschalten, die Datei wird dann gelöscht.
+Einstellungen liegen in `%APPDATA%\Vorleser\settings.ini`. Damit es später an derselben Stelle weitergeht, merkt sich Hedgie beim Beenden den Text des Fensters in `%APPDATA%\Vorleser\letzter-text.txt`, und für die letzten 50 geöffneten Dateien Lesestelle und Lesezeichen in `%APPDATA%\Vorleser\lesestand.json` (Pfad, Größe und Prüfsumme der Datei, dazu ein kurzer Textausschnitt je Stelle). Das lässt sich in den Einstellungen abschalten, beide Dateien werden dann gelöscht.
 
 ### Im Firmennetz
 
