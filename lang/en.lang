@@ -355,7 +355,7 @@ settings.close_to_pill = When closed, stay as a mini pill at the screen edge
 settings.key_not_supported_possible = This key is not supported.\n\nPossible are letters, digits, F1 to F24 and the space bar, each combined with Ctrl, Alt or Shift.
 settings.page_edges_ai = … and also let the AI check them (Office Assistant)
 settings.proxy_example = empty = like Windows
-settings.remember_text = Remember text and reading position on exit to continue later
+settings.remember_text = Remember text and reading position (also per file) to continue later
 settings.save = Save
 settings.skip_page_edges = Skip headers and footers in PDFs (repeating lines, page numbers)
 settings.theme_auto = Like Windows

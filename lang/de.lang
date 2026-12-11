@@ -354,7 +354,7 @@ settings.close_to_pill = Beim Schließen als Mini-Pille am Bildschirmrand bleibe
 settings.key_not_supported_possible = Diese Taste wird nicht unterstützt.\n\nMöglich sind Buchstaben, Ziffern, F1 bis F24 und die Leertaste, jeweils zusammen mit Strg, Alt oder Umschalt.
 settings.page_edges_ai = … zusätzlich von der KI prüfen lassen (Officeassistent)
 settings.proxy_example = leer = wie Windows
-settings.remember_text = Text und Leseposition beim Beenden merken, um später weiterzulesen
+settings.remember_text = Text und Lesestand (auch je Datei) merken, um später weiterzulesen
 settings.save = Speichern
 settings.skip_page_edges = Kopf- und Fußzeilen in PDFs weglassen (wiederkehrende Zeilen, Seitenzahlen)
 settings.theme_auto = Wie Windows

@@ -27,6 +27,7 @@ mod paint;
 mod pdf;
 mod piper;
 mod player;
+mod reading;
 mod selection;
 mod settings;
 mod snip;
@@ -249,6 +250,23 @@ struct App {
     /// Für den laufenden Text ist vorübergehend eine Stimme passend zu seiner Sprache gewählt;
     /// hier steht die Stimme, die danach wieder gilt.
     temp_voice: Option<String>,
+    /// Die Datei, deren Text im Fenster steht (für Lesestand und Lesezeichen).
+    doc: Option<OpenDoc>,
+}
+
+/// Eine gelesene Datei, fertig fürs Textfeld.
+struct LoadedFile {
+    path: String,
+    /// Kennung für den Lesestand ([`reading::file_key`]).
+    key: Option<String>,
+    text: String,
+}
+
+/// Die Datei, deren Text gerade im Fenster steht.
+struct OpenDoc {
+    path: String,
+    key: String,
+    bookmarks: Vec<reading::Mark>,
 }
 
 #[derive(Clone, Copy)]
@@ -299,7 +317,7 @@ thread_local! {
 }
 
 /// Ergebnis des Hintergrund-Threads, der eine Datei liest bzw. einen Ausschnitt erkennt.
-static LOADED_FILE: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
+static LOADED_FILE: std::sync::Mutex<Option<Result<LoadedFile, String>>> = std::sync::Mutex::new(None);
 static RECOGNIZED: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
 static AI_RESULT: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
 /// Die KI arbeitet gerade.
@@ -384,7 +402,7 @@ impl App {
         tts.set_rate(cfg.rate);
         // Der Testlauf bleibt stumm.
         tts.set_volume(if TEST_MODE.load(Ordering::Relaxed) { 0 } else { cfg.volume });
-        let mut app = App { hwnd, tts, cfg, state: State::Idle, retry: None, follow: None, dictation: None, dict_target: DictTarget::Window, dict_typed: String::new(), dict_correct_pending: false, dict_skip_correct: false, dict_session: String::new(), dict_read_pending: false, dict_reading_back: false, dict_waiting: Vec::new(), player_on: false, player_sentences: Vec::new(), temp_voice: None };
+        let mut app = App { hwnd, tts, cfg, state: State::Idle, retry: None, follow: None, dictation: None, dict_target: DictTarget::Window, dict_typed: String::new(), dict_correct_pending: false, dict_skip_correct: false, dict_session: String::new(), dict_read_pending: false, dict_reading_back: false, dict_waiting: Vec::new(), player_on: false, player_sentences: Vec::new(), temp_voice: None, doc: None };
         documents::SKIP_PAGE_EDGES.store(app.cfg.skip_page_edges, Ordering::Relaxed);
         app.add_icon();
         app.register_hotkeys();
@@ -502,6 +520,9 @@ impl App {
         self.cfg.clean_text = values.clean_text;
         self.cfg.update_check = values.update_check;
         self.cfg.remember_text = values.remember_text;
+        if !values.remember_text {
+            reading::clear();
+        }
         self.cfg.close_to_pill = values.close_to_pill;
         self.cfg.skip_page_edges = values.skip_page_edges;
         self.cfg.page_edges_ai = values.page_edges_ai;
@@ -1177,6 +1198,7 @@ impl App {
             return;
         };
         self.end_follow();
+        self.leave_doc();
         let text = to_crlf(&self.prepare(text));
         // Der Text kommt immer ins Fenster, auch wenn es zu ist: So gehen Satzsprünge, und bei
         // geschlossenem Fenster begleitet ihn der Mini-Player.
@@ -1268,10 +1290,12 @@ impl App {
         }
         if !self.cfg.remember_text {
             let _ = std::fs::remove_file(path);
+            reading::clear();
             return;
         }
         let Some(source) = window::source() else { return };
-        let pos = self.follow.filter(|f| f.pane == window::Pane::Text).map_or(source.selection.0, |f| f.pos);
+        let pos = self.reading_pos(&source);
+        self.store_doc(&source.content, pos);
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -1279,6 +1303,54 @@ impl App {
             self.cfg.resume_pos = pos;
             self.cfg.save();
         }
+    }
+
+    /// Merkt sich Lesestand und Lesezeichen der geöffneten Datei.
+    fn store_doc(&self, content: &[u16], pos: u32) {
+        let Some(doc) = &self.doc else { return };
+        if !self.cfg.remember_text || content.is_empty() {
+            return;
+        }
+        reading::store(reading::Entry {
+            path: doc.path.clone(),
+            key: doc.key.clone(),
+            position: reading::Mark { pos, snippet: reading::snippet(content, pos) },
+            bookmarks: doc.bookmarks.clone(),
+        });
+    }
+
+    /// Lesestelle im Textfeld: das gerade gesprochene Wort, sonst die Schreibmarke.
+    fn reading_pos(&self, source: &window::Source) -> u32 {
+        self.follow.filter(|f| f.pane == window::Pane::Text).map_or(source.selection.0, |f| f.pos)
+    }
+
+    /// Der Text im Fenster gehört ab jetzt zu keiner Datei mehr (vorher wird ihr Lesestand
+    /// gemerkt).
+    fn leave_doc(&mut self) {
+        if self.doc.is_none() {
+            return;
+        }
+        if let Some(source) = window::source() {
+            self.store_doc(&source.content, self.reading_pos(&source));
+        }
+        self.doc = None;
+        self.refresh_menu_bar();
+    }
+
+    /// Eine Datei steht jetzt im Fenster (`content` wie im Textfeld). Liefert die Stelle, an der
+    /// es weitergeht: den gemerkten Lesestand, sonst den Anfang.
+    fn open_doc(&mut self, path: String, key: Option<String>, content: &[u16]) -> u32 {
+        let Some(key) = key else {
+            self.doc = None;
+            self.refresh_menu_bar();
+            return 0;
+        };
+        let saved = if self.cfg.remember_text { reading::find(&path, &key) } else { None };
+        let pos = saved.as_ref().map_or(0, |entry| reading::find_mark(content, &entry.position));
+        let bookmarks = saved.map(|entry| entry.bookmarks).unwrap_or_default();
+        self.doc = Some(OpenDoc { path, key, bookmarks });
+        self.refresh_menu_bar();
+        pos
     }
 
     /// Die Anleitung mit den eingestellten Tastenkombinationen.
@@ -1300,6 +1372,7 @@ impl App {
     /// Zeigt die Anleitung im Fenster; mit `read` wird sie gleich vorgelesen.
     fn show_guide(&mut self, read: bool) {
         self.stop();
+        self.leave_doc();
         window::set_text(&self.guide());
         window::show();
         window::mark(0, 0);
@@ -1870,7 +1943,10 @@ fn run(cmd: u32, selection: Option<String>) {
         CMD_PASTE => window::edit(window::Edit::Paste),
         CMD_SELECT_ALL => window::edit(window::Edit::SelectAll),
         CMD_CLEAR => {
-            with_app(App::stop);
+            with_app(|app| {
+                app.stop();
+                app.leave_doc();
+            });
             window::edit(window::Edit::Clear);
         }
         CMD_MANUAL => open_url(if i18n::current() == "de" { MANUAL_URL } else { MANUAL_URL_EN }),
@@ -2020,7 +2096,8 @@ fn load_file(path: String) {
             }),
             None => documents::extract(&path, progress),
         }
-        .and_then(|text| if text.trim().is_empty() { Err(t("err.no_text_in_file").to_string()) } else { Ok(text) });
+        .and_then(|text| if text.trim().is_empty() { Err(t("err.no_text_in_file").to_string()) } else { Ok(text) })
+        .map(|text| LoadedFile { key: reading::file_key(&path), path: path.clone(), text });
         *LOADED_FILE.lock().unwrap() = Some(result);
         post(WM_FILE_LOADED, 0, 0);
     });
@@ -2047,11 +2124,18 @@ fn on_file_loaded() {
     LOADING.store(false, Ordering::Relaxed);
     window::set_title(None);
     match LOADED_FILE.lock().unwrap().take() {
-        Some(Ok(text)) => {
-            with_app(App::stop);
-            window::set_text(&to_crlf(&text));
+        Some(Ok(file)) => {
+            // Vorher den Lesestand der bisherigen Datei merken.
+            with_app(|app| {
+                app.stop();
+                app.leave_doc();
+            });
+            let text = to_crlf(&file.text);
+            window::set_text(&text);
             window::show();
-            window::mark(0, 0);
+            let content: Vec<u16> = text.encode_utf16().collect();
+            let pos = with_app(|app| app.open_doc(file.path, file.key, &content)).unwrap_or(0);
+            window::mark(pos, pos);
         }
         Some(Err(error)) => unsafe {
             MessageBoxW(window::visible(), &HSTRING::from(error), APP_NAME, MB_ICONINFORMATION);
@@ -2188,7 +2272,10 @@ fn on_transcribe_done() {
             for (start, line) in &lines {
                 text.push_str(&format!("[{}] {line}\r\n", audio::timestamp(*start)));
             }
-            with_app(App::stop);
+            with_app(|app| {
+                app.stop();
+                app.leave_doc();
+            });
             window::set_text(&text);
             window::show();
             window::mark(0, 0);
