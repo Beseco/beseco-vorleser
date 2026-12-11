@@ -184,6 +184,10 @@ const CMD_PREV_CHAPTER: u32 = 45;
 /// Gehe zu Kapitel: `CMD_CHAPTER` + Nummer (höchstens [`CHAPTER_LIMIT`] Kapitel).
 const CMD_CHAPTER: u32 = 4000;
 const CHAPTER_LIMIT: usize = 1000;
+const CMD_BOOKMARK_ADD: u32 = 46;
+const CMD_BOOKMARK_CLEAR: u32 = 47;
+/// Gehe zu Lesezeichen: `CMD_BOOKMARK` + Nummer in [`OpenDoc::bookmarks`].
+const CMD_BOOKMARK: u32 = 5000;
 /// Letzte Diktate: `CMD_HISTORY` + Nummer (neuestes zuerst) kopiert es in die Zwischenablage.
 const CMD_HISTORY: u32 = 3800;
 /// Korrekturstufe: `CMD_CORRECTION_MODE` + Nummer.
@@ -1396,6 +1400,32 @@ impl App {
         self.jump_to(target);
     }
 
+    /// Setzt ein Lesezeichen an der Lesestelle der geöffneten Datei und merkt es sich gleich.
+    fn add_bookmark(&mut self) {
+        let Some(source) = window::source() else { return };
+        let pos = self.reading_pos(&source);
+        let Some(doc) = self.doc.as_mut() else { return };
+        reading::add_bookmark(&mut doc.bookmarks, reading::Mark { pos, snippet: reading::snippet(&source.content, pos) });
+        self.store_doc(&source.content, pos);
+        self.refresh_menu_bar();
+    }
+
+    fn clear_bookmarks(&mut self) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        doc.bookmarks.clear();
+        if let Some(source) = window::source() {
+            self.store_doc(&source.content, self.reading_pos(&source));
+        }
+        self.refresh_menu_bar();
+    }
+
+    fn goto_bookmark(&mut self, index: usize) {
+        let Some(mark) = self.doc.as_ref().and_then(|doc| doc.bookmarks.get(index)) else { return };
+        let Some(source) = window::source() else { return };
+        let target = reading::find_mark(&source.content, mark);
+        self.jump_to(target);
+    }
+
     /// Zum nächsten Kapitel bzw. an den Anfang des laufenden (kurz nach dem Anfang: des vorigen).
     fn step_chapter(&mut self, forward: bool) {
         let Some(source) = window::source() else { return };
@@ -1714,6 +1744,14 @@ impl App {
             } else {
                 item(goto, 0, t("menu.no_chapters"), false, false);
             }
+            separator(goto);
+            // Lesezeichen gibt es nur für geöffnete Dateien; sie stehen in der Reihenfolge im Text.
+            item(goto, base + CMD_BOOKMARK_ADD, t("menu.bookmark_add"), self.doc.is_some(), false);
+            let bookmarks = self.doc.as_ref().map_or(&[][..], |doc| &doc.bookmarks[..]);
+            for i in reading::bookmark_order(bookmarks) {
+                item(goto, base + CMD_BOOKMARK + i as u32, &reading::label(&bookmarks[i]), true, false);
+            }
+            item(goto, base + CMD_BOOKMARK_CLEAR, t("menu.bookmarks_clear"), !bookmarks.is_empty(), false);
             popup(t("menu.goto"), goto);
 
             // Nur Befehle; Mikrofon, Füllwörter und die KI selbst stehen in den Einstellungen.
@@ -1865,6 +1903,11 @@ impl App {
             // Ebenfalls vor `CMD_LANGUAGE`.
             _ if (CMD_CHAPTER..CMD_CHAPTER + CHAPTER_LIMIT as u32).contains(&cmd) => {
                 self.goto_chapter((cmd - CMD_CHAPTER) as usize);
+            }
+            CMD_BOOKMARK_ADD => self.add_bookmark(),
+            CMD_BOOKMARK_CLEAR => self.clear_bookmarks(),
+            _ if (CMD_BOOKMARK..CMD_BOOKMARK + reading::BOOKMARK_LIMIT as u32).contains(&cmd) => {
+                self.goto_bookmark((cmd - CMD_BOOKMARK) as usize);
             }
             CMD_GUIDE_SHOW => self.show_guide(false),
             CMD_GUIDE_READ => self.show_guide(true),
@@ -3069,6 +3112,7 @@ fn main() {
             (ALT, 0x27, CMD_NEXT),        // Alt+Rechts
             (ALT, 0x22, CMD_NEXT_CHAPTER), // Alt+Bild ab
             (ALT, 0x21, CMD_PREV_CHAPTER), // Alt+Bild auf
+            (CONTROL, b'D' as u16, CMD_BOOKMARK_ADD),
             (KEY, 0x78, CMD_SUMMARIZE),   // F9
             (SHIFT, 0x78, CMD_READ_RESULT), // Umschalt+F9
             (KEY, 0x77, CMD_DICTATE),     // F8

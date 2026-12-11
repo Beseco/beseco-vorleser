@@ -212,6 +212,23 @@ pub fn clear() {
     }
 }
 
+/// Fügt ein Lesezeichen hinzu (neueste zuletzt). Eines an derselben Stelle wird ersetzt; sind
+/// es mehr als [`BOOKMARK_LIMIT`], fällt das älteste weg.
+pub fn add_bookmark(bookmarks: &mut Vec<Mark>, mark: Mark) {
+    bookmarks.retain(|b| b.pos != mark.pos);
+    bookmarks.push(mark);
+    if bookmarks.len() > BOOKMARK_LIMIT {
+        bookmarks.remove(0);
+    }
+}
+
+/// Reihenfolge der Lesezeichen im Text (Nummern in `bookmarks`).
+pub fn bookmark_order(bookmarks: &[Mark]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..bookmarks.len()).collect();
+    order.sort_by_key(|&i| bookmarks[i].pos);
+    order
+}
+
 /// Menüeintrag für ein Lesezeichen: der Text an der Stelle, `&` verdoppelt.
 pub fn label(mark: &Mark) -> String {
     let text = mark.snippet.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -295,6 +312,24 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         assert_ne!(first, second);
         assert!(first.starts_with("11-"));
+    }
+
+    #[test]
+    fn adds_bookmarks() {
+        let mark = |pos| Mark { pos, snippet: format!("Stelle {pos}") };
+        let mut bookmarks = Vec::new();
+        for pos in [30, 10, 20] {
+            add_bookmark(&mut bookmarks, mark(pos));
+        }
+        assert_eq!(bookmark_order(&bookmarks), vec![1, 2, 0]);
+        // Dieselbe Stelle noch einmal: kein doppeltes Lesezeichen.
+        add_bookmark(&mut bookmarks, mark(10));
+        assert_eq!(bookmarks.iter().map(|b| b.pos).collect::<Vec<_>>(), vec![30, 20, 10]);
+        for pos in 100..100 + BOOKMARK_LIMIT as u32 {
+            add_bookmark(&mut bookmarks, mark(pos));
+        }
+        assert_eq!(bookmarks.len(), BOOKMARK_LIMIT);
+        assert_eq!(bookmarks[0].pos, 100);
     }
 
     #[test]
