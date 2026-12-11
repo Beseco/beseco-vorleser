@@ -1290,7 +1290,7 @@ mod tests {
     fn reads_odt() {
         let xml = r#"<office:document-content><office:body><office:text><text:h>Titel</text:h><text:p>Ein<text:s/>Satz<text:line-break/>neue Zeile</text:p></office:text></office:body></office:document-content>"#;
         let data = build(&[("content.xml", xml)]);
-        assert_eq!(odt(&data).unwrap(), "Titel\nEin Satz\nneue Zeile");
+        assert_eq!(odt(&data).unwrap().text, "Titel\nEin Satz\nneue Zeile");
     }
 
     #[test]
@@ -1303,7 +1303,7 @@ mod tests {
             ("OEBPS/Text/eins.xhtml", "<html><head><title>X</title></head><body><h1>Kapitel 1</h1><p>Text eins.</p></body></html>"),
             ("OEBPS/Text/zwei.xhtml", "<html><body><p>Text zwei.</p></body></html>"),
         ]);
-        assert_eq!(epub(&data).unwrap(), "Kapitel 1\nText eins.\n\nText zwei.");
+        assert_eq!(epub(&data).unwrap().text, "Kapitel 1\nText eins.\n\nText zwei.");
     }
 
     #[test]
