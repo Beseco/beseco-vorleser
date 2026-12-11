@@ -2083,7 +2083,7 @@ fn load_file(path: String) {
         };
         let result = match edges_ai {
             // PDF mit KI-Prüfung: erst die schnelle Erkennung, dann fragt die KI nach dem Rest.
-            Some(provider) => documents::pdf_pages(&path, progress).map(|mut pages| {
+            Some(provider) => documents::pdf_pages(&path, progress).map(|(mut pages, outline)| {
                 if documents::SKIP_PAGE_EDGES.load(Ordering::Relaxed) {
                     documents::strip_edges(&mut pages);
                 }
@@ -2092,12 +2092,12 @@ fn load_file(path: String) {
                         documents::remove_lines(&mut pages, &lines, 3);
                     }
                 }
-                documents::join_pages(&pages)
+                documents::pdf_document(pages, &outline)
             }),
             None => documents::extract(&path, progress),
         }
-        .and_then(|text| if text.trim().is_empty() { Err(t("err.no_text_in_file").to_string()) } else { Ok(text) })
-        .map(|text| LoadedFile { key: reading::file_key(&path), path: path.clone(), text });
+        .and_then(|doc| if doc.text.trim().is_empty() { Err(t("err.no_text_in_file").to_string()) } else { Ok(doc) })
+        .map(|doc| LoadedFile { key: reading::file_key(&path), path: path.clone(), text: doc.text });
         *LOADED_FILE.lock().unwrap() = Some(result);
         post(WM_FILE_LOADED, 0, 0);
     });
