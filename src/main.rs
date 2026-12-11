@@ -179,6 +179,11 @@ const CMD_DICTATE: u32 = 37;
 const CMD_CORRECT: u32 = 38;
 const CMD_TRANSCRIBE: u32 = 42;
 const CMD_HISTORY_CLEAR: u32 = 43;
+const CMD_NEXT_CHAPTER: u32 = 44;
+const CMD_PREV_CHAPTER: u32 = 45;
+/// Gehe zu Kapitel: `CMD_CHAPTER` + Nummer (höchstens [`CHAPTER_LIMIT`] Kapitel).
+const CMD_CHAPTER: u32 = 4000;
+const CHAPTER_LIMIT: usize = 1000;
 /// Letzte Diktate: `CMD_HISTORY` + Nummer (neuestes zuerst) kopiert es in die Zwischenablage.
 const CMD_HISTORY: u32 = 3800;
 /// Korrekturstufe: `CMD_CORRECTION_MODE` + Nummer.
@@ -252,6 +257,16 @@ struct App {
     temp_voice: Option<String>,
     /// Die Datei, deren Text im Fenster steht (für Lesestand und Lesezeichen).
     doc: Option<OpenDoc>,
+    /// Kapitel des Textes im Fenster (leer, wenn die Datei keine erkennen ließ).
+    chapters: Vec<DocChapter>,
+}
+
+/// Ein Kapitel im Textfeld; die Stelle wird wie ein Lesezeichen wiedergefunden, auch wenn sich
+/// der Text verschoben hat.
+struct DocChapter {
+    title: String,
+    level: u8,
+    mark: reading::Mark,
 }
 
 /// Eine gelesene Datei, fertig fürs Textfeld.
@@ -260,6 +275,7 @@ struct LoadedFile {
     /// Kennung für den Lesestand ([`reading::file_key`]).
     key: Option<String>,
     text: String,
+    chapters: Vec<documents::Chapter>,
 }
 
 /// Die Datei, deren Text gerade im Fenster steht.
@@ -402,7 +418,7 @@ impl App {
         tts.set_rate(cfg.rate);
         // Der Testlauf bleibt stumm.
         tts.set_volume(if TEST_MODE.load(Ordering::Relaxed) { 0 } else { cfg.volume });
-        let mut app = App { hwnd, tts, cfg, state: State::Idle, retry: None, follow: None, dictation: None, dict_target: DictTarget::Window, dict_typed: String::new(), dict_correct_pending: false, dict_skip_correct: false, dict_session: String::new(), dict_read_pending: false, dict_reading_back: false, dict_waiting: Vec::new(), player_on: false, player_sentences: Vec::new(), temp_voice: None, doc: None };
+        let mut app = App { hwnd, tts, cfg, state: State::Idle, retry: None, follow: None, dictation: None, dict_target: DictTarget::Window, dict_typed: String::new(), dict_correct_pending: false, dict_skip_correct: false, dict_session: String::new(), dict_read_pending: false, dict_reading_back: false, dict_waiting: Vec::new(), player_on: false, player_sentences: Vec::new(), temp_voice: None, doc: None, chapters: Vec::new() };
         documents::SKIP_PAGE_EDGES.store(app.cfg.skip_page_edges, Ordering::Relaxed);
         app.add_icon();
         app.register_hotkeys();
@@ -1327,19 +1343,23 @@ impl App {
     /// Der Text im Fenster gehört ab jetzt zu keiner Datei mehr (vorher wird ihr Lesestand
     /// gemerkt).
     fn leave_doc(&mut self) {
-        if self.doc.is_none() {
+        if self.doc.is_none() && self.chapters.is_empty() {
             return;
         }
-        if let Some(source) = window::source() {
-            self.store_doc(&source.content, self.reading_pos(&source));
+        if self.doc.is_some() {
+            if let Some(source) = window::source() {
+                self.store_doc(&source.content, self.reading_pos(&source));
+            }
         }
         self.doc = None;
+        self.chapters.clear();
         self.refresh_menu_bar();
     }
 
     /// Eine Datei steht jetzt im Fenster (`content` wie im Textfeld). Liefert die Stelle, an der
     /// es weitergeht: den gemerkten Lesestand, sonst den Anfang.
-    fn open_doc(&mut self, path: String, key: Option<String>, content: &[u16]) -> u32 {
+    fn open_doc(&mut self, path: String, key: Option<String>, chapters: Vec<DocChapter>, content: &[u16]) -> u32 {
+        self.chapters = chapters;
         let Some(key) = key else {
             self.doc = None;
             self.refresh_menu_bar();
@@ -1351,6 +1371,40 @@ impl App {
         self.doc = Some(OpenDoc { path, key, bookmarks });
         self.refresh_menu_bar();
         pos
+    }
+
+    /// Springt an eine Stelle im Textfeld. Beim Vorlesen geht es dort weiter, sonst wandert nur
+    /// die Schreibmarke (F5 liest dann ab dort).
+    fn jump_to(&mut self, target: u32) {
+        window::show();
+        let Some(source) = window::source() else { return };
+        let target = target.min(source.content.len() as u32);
+        match self.follow.filter(|f| f.pane == window::Pane::Text) {
+            Some(follow) => {
+                self.tts.stop();
+                let end = if target < follow.end { follow.end } else { source.content.len() as u32 };
+                self.speak_range(window::Pane::Text, &source.content, target, end, follow.restore);
+            }
+            None => window::mark(target, target),
+        }
+    }
+
+    fn goto_chapter(&mut self, index: usize) {
+        let Some(chapter) = self.chapters.get(index) else { return };
+        let Some(source) = window::source() else { return };
+        let target = reading::find_mark(&source.content, &chapter.mark);
+        self.jump_to(target);
+    }
+
+    /// Zum nächsten Kapitel bzw. an den Anfang des laufenden (kurz nach dem Anfang: des vorigen).
+    fn step_chapter(&mut self, forward: bool) {
+        let Some(source) = window::source() else { return };
+        let pos = self.reading_pos(&source);
+        let mut starts: Vec<u32> = self.chapters.iter().map(|c| reading::find_mark(&source.content, &c.mark)).collect();
+        starts.sort_unstable();
+        if let Some(target) = chapter_step(&starts, pos, forward) {
+            self.jump_to(target);
+        }
     }
 
     /// Die Anleitung mit den eingestellten Tastenkombinationen.
@@ -1648,6 +1702,20 @@ impl App {
             let _ = AppendMenuW(playback, MF_POPUP, rates.0 as usize, &HSTRING::from(t("menu.speed")));
             popup(t("menu.playback"), playback);
 
+            let goto = CreatePopupMenu().unwrap_or_default();
+            let has_chapters = !self.chapters.is_empty();
+            item(goto, base + CMD_NEXT_CHAPTER, t("menu.next_chapter"), has_chapters, false);
+            item(goto, base + CMD_PREV_CHAPTER, t("menu.prev_chapter"), has_chapters, false);
+            separator(goto);
+            if has_chapters {
+                for (i, chapter) in self.chapters.iter().enumerate() {
+                    item(goto, base + CMD_CHAPTER + i as u32, &chapter_label(chapter), true, false);
+                }
+            } else {
+                item(goto, 0, t("menu.no_chapters"), false, false);
+            }
+            popup(t("menu.goto"), goto);
+
             // Nur Befehle; Mikrofon, Füllwörter und die KI selbst stehen in den Einstellungen.
             if self.cfg.assistant {
                 let assistant = CreatePopupMenu().unwrap_or_default();
@@ -1792,6 +1860,12 @@ impl App {
                     self.set_summary_mode(*mode);
                 }
             }
+            CMD_NEXT_CHAPTER => self.step_chapter(true),
+            CMD_PREV_CHAPTER => self.step_chapter(false),
+            // Ebenfalls vor `CMD_LANGUAGE`.
+            _ if (CMD_CHAPTER..CMD_CHAPTER + CHAPTER_LIMIT as u32).contains(&cmd) => {
+                self.goto_chapter((cmd - CMD_CHAPTER) as usize);
+            }
             CMD_GUIDE_SHOW => self.show_guide(false),
             CMD_GUIDE_READ => self.show_guide(true),
             CMD_PREV => self.navigate(false),
@@ -1815,6 +1889,44 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Menüeintrag für ein Kapitel: eingerückt nach Ebene, gekürzt, `&` verdoppelt.
+fn chapter_label(chapter: &DocChapter) -> String {
+    let mut title: String = chapter.title.chars().take(70).collect();
+    if title.len() < chapter.title.len() {
+        title.push_str(" …");
+    }
+    let indent = "    ".repeat(chapter.level.saturating_sub(1) as usize);
+    format!("{indent}{}", title.replace('&', "&&"))
+}
+
+/// Ziel für „Nächstes/Voriges Kapitel“ bei Lesestelle `pos`; `starts` aufsteigend. Zurück geht
+/// es an den Anfang des laufenden Kapitels, kurz nach dem Anfang an den des vorigen.
+fn chapter_step(starts: &[u32], pos: u32, forward: bool) -> Option<u32> {
+    if forward {
+        return starts.iter().copied().find(|s| *s > pos);
+    }
+    let before: Vec<u32> = starts.iter().copied().filter(|s| *s <= pos).collect();
+    match before.as_slice() {
+        [.., previous, current] if pos - current < 3 => Some(*previous),
+        [current] if pos - current < 3 => None,
+        [.., current] => Some(*current),
+        [] => None,
+    }
+}
+
+/// Kapitel einer gelesenen Datei als Stellen im Textfeld (`content`: dessen Inhalt). `text` ist
+/// der Text, auf den sich die Positionen der Kapitel beziehen.
+fn doc_chapters(text: &str, chapters: Vec<documents::Chapter>, content: &[u16]) -> Vec<DocChapter> {
+    let ats: Vec<usize> = chapters.iter().map(|c| c.at).collect();
+    let positions = documents::utf16_crlf_positions(text, &ats);
+    chapters
+        .into_iter()
+        .zip(positions)
+        .take(CHAPTER_LIMIT)
+        .map(|(chapter, pos)| DocChapter { title: chapter.title, level: chapter.level, mark: reading::Mark { pos, snippet: reading::snippet(content, pos) } })
+        .collect()
 }
 
 /// Untermenü „Letzte Diktate“: Anklicken kopiert in die Zwischenablage. `base` wie bei den
@@ -2097,7 +2209,7 @@ fn load_file(path: String) {
             None => documents::extract(&path, progress),
         }
         .and_then(|doc| if doc.text.trim().is_empty() { Err(t("err.no_text_in_file").to_string()) } else { Ok(doc) })
-        .map(|doc| LoadedFile { key: reading::file_key(&path), path: path.clone(), text: doc.text });
+        .map(|doc| LoadedFile { key: reading::file_key(&path), path: path.clone(), text: doc.text, chapters: doc.chapters });
         *LOADED_FILE.lock().unwrap() = Some(result);
         post(WM_FILE_LOADED, 0, 0);
     });
@@ -2134,7 +2246,8 @@ fn on_file_loaded() {
             window::set_text(&text);
             window::show();
             let content: Vec<u16> = text.encode_utf16().collect();
-            let pos = with_app(|app| app.open_doc(file.path, file.key, &content)).unwrap_or(0);
+            let chapters = doc_chapters(&file.text, file.chapters, &content);
+            let pos = with_app(|app| app.open_doc(file.path, file.key, chapters, &content)).unwrap_or(0);
             window::mark(pos, pos);
         }
         Some(Err(error)) => unsafe {
@@ -2954,6 +3067,8 @@ fn main() {
             (KEY, 0x76, CMD_STOP),        // F7
             (ALT, 0x25, CMD_PREV),        // Alt+Links
             (ALT, 0x27, CMD_NEXT),        // Alt+Rechts
+            (ALT, 0x22, CMD_NEXT_CHAPTER), // Alt+Bild ab
+            (ALT, 0x21, CMD_PREV_CHAPTER), // Alt+Bild auf
             (KEY, 0x78, CMD_SUMMARIZE),   // F9
             (SHIFT, 0x78, CMD_READ_RESULT), // Umschalt+F9
             (KEY, 0x77, CMD_DICTATE),     // F8
@@ -3031,5 +3146,30 @@ mod tests {
         assert_eq!(speed_label(0), "1,0×");
         assert_eq!(speed_label(2), "1,2×");
         assert_eq!(speed_label(-6), "0,5×");
+    }
+
+    #[test]
+    fn steps_through_chapters() {
+        let starts = [10, 50, 90];
+        assert_eq!(chapter_step(&starts, 0, true), Some(10));
+        assert_eq!(chapter_step(&starts, 50, true), Some(90));
+        assert_eq!(chapter_step(&starts, 95, true), None);
+        // Zurück: an den Anfang des laufenden Kapitels, direkt am Anfang ins vorige.
+        assert_eq!(chapter_step(&starts, 70, false), Some(50));
+        assert_eq!(chapter_step(&starts, 51, false), Some(10));
+        assert_eq!(chapter_step(&starts, 10, false), None);
+        assert_eq!(chapter_step(&starts, 5, false), None);
+        assert_eq!(chapter_step(&[], 5, true), None);
+    }
+
+    #[test]
+    fn places_chapters_in_the_text_field() {
+        let text = "Vorwort\nKapitel & Ende\nText";
+        let content: Vec<u16> = to_crlf(text).encode_utf16().collect();
+        let chapters = vec![documents::Chapter { title: "Kapitel & Ende".into(), level: 2, at: 8 }];
+        let placed = doc_chapters(text, chapters, &content);
+        assert_eq!(placed[0].mark.pos, 9);
+        assert_eq!(placed[0].mark.snippet, "Kapitel & Ende");
+        assert_eq!(chapter_label(&placed[0]), "    Kapitel && Ende");
     }
 }
