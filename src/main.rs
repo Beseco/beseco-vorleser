@@ -376,6 +376,38 @@ static AI_RETRY_SHOWN: AtomicBool = AtomicBool::new(false);
 static AI_PARTIAL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// Liefert zum Streaming der KI: merkt sich den Text, meldet ihn höchstens alle 120 ms ans
 /// Fenster und sagt, ob weitergeschrieben werden soll.
+/// Zeitpunkt, zu dem die laufende Zusammenfassung begann (für die Restzeit).
+static AI_STARTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Statusanzeige für das Ergebnisfeld bei langen Texten: Teil x von y, Balken, Restzeit.
+/// `None` bei kurzen Texten (ein Schritt).
+fn ai_progress_text(step: usize, steps: usize) -> Option<String> {
+    if steps <= 1 || step == 0 {
+        return None;
+    }
+    let headline = if step >= steps {
+        t("app.ai_final").to_string()
+    } else {
+        t("app.ai_reading")
+            .replacen("{}", &step.to_string(), 1)
+            .replacen("{}", &(steps - 1).to_string(), 1)
+    };
+    const CELLS: usize = 24;
+    let done = ((step - 1) * CELLS / steps).min(CELLS);
+    let bar = format!("{}{}", "■".repeat(done), "□".repeat(CELLS - done));
+    let elapsed = AI_STARTED
+        .lock()
+        .unwrap()
+        .map_or(0.0, |s| s.elapsed().as_secs_f64());
+    let eta = match ai::remaining_minutes(step - 1, steps, elapsed) {
+        None => t("app.ai_eta_unknown").to_string(),
+        Some(0) => t("app.ai_eta_soon").to_string(),
+        Some(1) => t("app.ai_eta_one").to_string(),
+        Some(m) => t("app.ai_eta_minutes").replacen("{}", &m.to_string(), 1),
+    };
+    Some(format!("{headline}\n\n{bar}\n\n{eta}"))
+}
+
 fn ai_streamer(hwnd: isize, show: bool) -> impl FnMut(&str) -> bool {
     let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
     move |text: &str| {
@@ -1150,7 +1182,8 @@ impl App {
         } else {
             "assist.result"
         });
-        window::set_result_live("");
+        *AI_STARTED.lock().unwrap() = Some(std::time::Instant::now());
+        window::set_result_live(t("app.ai_single"));
         std::thread::spawn(move || {
             let post = |msg: u32, wparam: usize, lparam: isize| unsafe {
                 let _ = PostMessageW(
@@ -4070,6 +4103,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             open_ai_setup();
         }
         WM_AI_PROGRESS => {
+            let (step, steps) = (wparam.0, lparam.0 as usize);
+            if AI_BUSY.load(Ordering::Relaxed) && !AI_FOR_PROGRAM.load(Ordering::Relaxed) {
+                if let Some(text) = ai_progress_text(step, steps) {
+                    window::set_result_live(&to_crlf(&text));
+                }
+            }
             let title = t("app.ai_working_part")
                 .replacen("{}", &wparam.0.to_string(), 1)
                 .replacen("{}", &lparam.0.to_string(), 1);
