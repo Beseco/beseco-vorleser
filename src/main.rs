@@ -2905,7 +2905,9 @@ fn load_file(path: String) {
             post(WM_FILE_PROGRESS, page as usize, pages as isize);
             true
         };
-        let result = match edges_ai {
+        // Ein Fehler beim Einlesen (z. B. eine ungewöhnlich gebaute Datei) darf Hedgie nicht
+        // beenden: Er wird zur Meldung „Datei lässt sich nicht lesen“.
+        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match edges_ai {
             // PDF mit KI-Prüfung: erst die schnelle Erkennung, dann fragt die KI nach dem Rest.
             Some(provider) => documents::pdf_pages(&path, progress).map(|(mut pages, outline)| {
                 if documents::SKIP_PAGE_EDGES.load(Ordering::Relaxed) {
@@ -2919,20 +2921,22 @@ fn load_file(path: String) {
                 documents::pdf_document(pages, &outline)
             }),
             None => documents::extract(&path, progress),
-        }
-        .and_then(|doc| {
-            if doc.text.trim().is_empty() {
-                Err(t("err.no_text_in_file").to_string())
-            } else {
-                Ok(doc)
-            }
-        })
-        .map(|doc| LoadedFile {
-            key: reading::file_key(&path),
-            path: path.clone(),
-            text: doc.text,
-            chapters: doc.chapters,
-        });
+        }));
+        let result = read
+            .unwrap_or_else(|_| Err(t("app.file_unreadable").to_string()))
+            .and_then(|doc| {
+                if doc.text.trim().is_empty() {
+                    Err(t("err.no_text_in_file").to_string())
+                } else {
+                    Ok(doc)
+                }
+            })
+            .map(|doc| LoadedFile {
+                key: reading::file_key(&path),
+                path: path.clone(),
+                text: doc.text,
+                chapters: doc.chapters,
+            });
         *LOADED_FILE.lock().unwrap() = Some(result);
         post(WM_FILE_LOADED, 0, 0);
     });

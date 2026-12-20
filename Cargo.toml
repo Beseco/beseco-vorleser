@@ -75,5 +75,6 @@ features = [
 opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
+# Kein "abort": Ein Fehler beim Einlesen einer Datei wird abgefangen und gemeldet,
+# statt Hedgie zu beenden (siehe catch_unwind beim Öffnen von Dateien).
 strip = true

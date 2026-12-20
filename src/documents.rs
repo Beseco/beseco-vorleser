@@ -438,7 +438,11 @@ fn entities(text: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+        // Byteweise suchen: Die Grenze von 12 Bytes kann mitten in einem Zeichen wie „»“ liegen.
+        let Some(end) = rest.as_bytes()[..rest.len().min(12)]
+            .iter()
+            .position(|&b| b == b';')
+        else {
             out.push('&');
             rest = &rest[1..];
             continue;
@@ -808,8 +812,12 @@ fn percent_decode(text: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(value) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
+        // Byteweise: Nach dem `%` kann ein Zeichen aus mehreren Bytes stehen.
+        if bytes[i] == b'%' {
+            let digits = bytes
+                .get(i + 1..i + 3)
+                .and_then(|d| std::str::from_utf8(d).ok());
+            if let Some(value) = digits.and_then(|d| u8::from_str_radix(d, 16).ok()) {
                 out.push(value);
                 i += 3;
                 continue;
@@ -1587,6 +1595,64 @@ mod tests {
         assert!(!is_page_number("12 Monate Garantie"));
     }
     use crate::zip::build;
+
+    #[test]
+    fn entities_next_to_multibyte_characters() {
+        // Die Suche nach dem `;` endete früher bei Byte 12 – mitten im „»“ (Absturz).
+        assert_eq!(entities("&#x00A0;Wo »ja«"), "\u{a0}Wo »ja«");
+        assert_eq!(entities("&Wo bist d»"), "&Wo bist d»");
+        assert_eq!(entities("&amp;😀😀😀"), "&😀😀😀");
+        assert_eq!(percent_decode("a%ä%41b%4"), "a%äAb%4");
+        assert_eq!(
+            percent_decode("Kapitel%20eins.xhtml%"),
+            "Kapitel eins.xhtml%"
+        );
+    }
+
+    /// Aufbau wie bei E-Books von Bookwire/Rowohlt: EPUB 3 mit Navigationsdokument und NCX,
+    /// Seite in einem Unterordner, Sprungmarke im Inhaltsverzeichnis, geschützte Leerzeichen als
+    /// `&#x00A0;` direkt vor Anführungszeichen und Emojis im Text.
+    #[test]
+    fn reads_epub_like_bookwire_export() {
+        let container = r#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?><package version="3.0"><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="chapter1" href="chapter1.xhtml" media-type="application/xhtml+xml"/><item id="chapter2" href="chapter2.xhtml" media-type="application/xhtml+xml"/><item id="inbook-page-1" href="BookwireInBookPromotion/inbook-page-1.xhtml" media-type="application/xhtml+xml"/>
+</manifest><spine toc="ncx">
+	<itemref idref="chapter1"/>
+	<itemref idref="chapter2"/>
+	<itemref idref="inbook-page-1" />
+</spine></package>"#;
+        let nav = r##"<html><body><nav id="toc" epub:type="toc"><ol class="lvl_1"><li><a href="chapter1.xhtml">«Louisa. Wo ist ...</a></li><li><a href="chapter2.xhtml">Kapitel eins</a><ol class="lvl_2"><li><a href="chapter2.xhtml#k_1">Lila</a></li></ol></li></ol></nav><nav epub:type="landmarks"><ol><li><a href="chapter1.xhtml">Textanfang</a></li></ol></nav></body></html>"##;
+        let ncx = r#"<ncx><navMap><navPoint id="n1"><navLabel><text>Falsch</text></navLabel><content src="chapter1.xhtml"/></navPoint></navMap></ncx>"#;
+        let data = build(&[
+            ("mimetype", "application/epub+zip"),
+            ("META-INF/container.xml", container),
+            ("META-INF/com.apple.ibooks.display-options.xml", "<display_options/>"),
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/toc.xhtml", nav),
+            ("OEBPS/toc.ncx", ncx),
+            ("OEBPS/chapter1.xhtml", "<html><body><p>«Louisa.&#x00A0;Wo »ist« das?» 🙂</p></body></html>"),
+            ("OEBPS/chapter2.xhtml", "<html><body><h2>Kapitel eins</h2><p>Erst.</p><h3 id=\"k_1\">Lila</h3><p>Dann&#x00A0;»Lila«.</p></body></html>"),
+            ("OEBPS/BookwireInBookPromotion/inbook-page-1.xhtml", "<html><body><p>Mehr&#x00A0;Bücher&#x00A0;» <img src=\"9783644010000.jpg\"/></p></body></html>"),
+        ]);
+        let document = epub(&data).unwrap();
+        let text = &document.text;
+        assert_eq!(
+            *text,
+            "«Louisa. Wo »ist« das?» 🙂\n\nKapitel eins\nErst.\nLila\nDann »Lila«.\n\nMehr Bücher »"
+        );
+        assert_eq!(
+            document.chapters,
+            vec![
+                Chapter {
+                    title: "«Louisa. Wo ist ...".into(),
+                    level: 1,
+                    at: 0
+                },
+                chapter("Kapitel eins", 1, text),
+                chapter("Lila", 2, text),
+            ]
+        );
+    }
 
     #[test]
     fn reads_docx() {

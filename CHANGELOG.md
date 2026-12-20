@@ -10,6 +10,7 @@ Alle nennenswerten Änderungen an Hedgie (bis 0.5 „Vorleser“). Die Versionsn
 - Neu: **Lesezeichen** mit Strg+D setzen, im Menü „Gehe zu“ anspringen oder alle entfernen (bis zu 20 je Datei, bleiben beim erneuten Öffnen erhalten)
 - Neu: **Kapitel einzeln als MP3 speichern** (Datei-Menü): je Kapitel eine Datei „Name - 01 - Kapiteltitel.mp3“ mit Titel, Album und Nummer als ID3-Tag
 - Dokumente ohne erkennbare Kapitel werden gelesen wie bisher
+- Behoben: Manche E-Books (z. B. von Rowohlt/Bookwire) brachten Hedgie beim Öffnen zum Absturz – ausgelöst durch ein geschütztes Leerzeichen direkt vor Anführungszeichen wie „»“. Solche Bücher öffnen sich jetzt normal. Geht beim Einlesen einer Datei trotzdem etwas schief, meldet Hedgie „Die Datei lässt sich nicht lesen.“ statt sich zu beenden
 
 ## 0.7.3 – 2026-12-10
 
