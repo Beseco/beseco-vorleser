@@ -26,7 +26,10 @@ pub fn detect(text: &str) -> Option<u16> {
         .iter()
         .map(|(lang, list)| {
             let list: Vec<&str> = list.split(' ').collect();
-            (*lang, words.iter().filter(|w| list.contains(&w.as_str())).count())
+            (
+                *lang,
+                words.iter().filter(|w| list.contains(&w.as_str())).count(),
+            )
         })
         .collect();
     scores.sort_by_key(|s| std::cmp::Reverse(s.1));

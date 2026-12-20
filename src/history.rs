@@ -18,14 +18,23 @@ fn path() -> Option<PathBuf> {
 }
 
 fn load() -> Vec<String> {
-    let Some(text) = path().and_then(|p| std::fs::read_to_string(p).ok()) else { return Vec::new() };
+    let Some(text) = path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return Vec::new();
+    };
     parse(&text)
 }
 
 fn parse(text: &str) -> Vec<String> {
-    let Some(value) = json::parse(text) else { return Vec::new() };
+    let Some(value) = json::parse(text) else {
+        return Vec::new();
+    };
     let items = value.as_array().unwrap_or_default();
-    items.iter().filter_map(|v| v.as_str()).map(str::to_string).take(LIMIT).collect()
+    items
+        .iter()
+        .filter_map(|v| v.as_str())
+        .map(str::to_string)
+        .take(LIMIT)
+        .collect()
 }
 
 fn serialize(entries: &[String]) -> String {
@@ -100,7 +109,10 @@ pub fn label(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let short = if line.chars().count() > MAX {
         let cut: String = line.chars().take(MAX).collect();
-        let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head).to_string();
+        let cut = cut
+            .rsplit_once(' ')
+            .map_or(cut.as_str(), |(head, _)| head)
+            .to_string();
         format!("{cut} …")
     } else {
         line
@@ -127,7 +139,10 @@ mod tests {
 
     #[test]
     fn round_trips_json() {
-        let entries = vec!["Er sagte \"Hallo\".\nZweite Zeile".to_string(), "Pfad C:\\Daten".to_string()];
+        let entries = vec![
+            "Er sagte \"Hallo\".\nZweite Zeile".to_string(),
+            "Pfad C:\\Daten".to_string(),
+        ];
         assert_eq!(parse(&serialize(&entries)), entries);
         assert!(parse("kaputt").is_empty());
     }

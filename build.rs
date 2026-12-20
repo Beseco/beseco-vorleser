@@ -9,7 +9,9 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=res/vorleser.ico");
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("gnu") {
-        println!("cargo:warning=Symbol und Versionsinfo werden nur mit der GNU-Toolchain eingebettet.");
+        println!(
+            "cargo:warning=Symbol und Versionsinfo werden nur mit der GNU-Toolchain eingebettet."
+        );
         return;
     }
 
@@ -63,6 +65,8 @@ END
         Ok(status) if status.success() => {
             println!("cargo:rustc-link-arg-bins={}", object.display());
         }
-        _ => println!("cargo:warning=windres fehlt oder ist gescheitert; EXE ohne Symbol und Versionsinfo."),
+        _ => println!(
+            "cargo:warning=windres fehlt oder ist gescheitert; EXE ohne Symbol und Versionsinfo."
+        ),
     }
 }

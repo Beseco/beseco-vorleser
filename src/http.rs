@@ -14,18 +14,18 @@ use std::sync::Mutex;
 use windows::core::{w, HSTRING, PCWSTR};
 
 use crate::i18n::t;
+use windows::Win32::Foundation::{GlobalFree, HGLOBAL};
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpGetProxyForUrl, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryAuthSchemes, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetCredentials, WinHttpSetOption, WinHttpSetTimeouts,
-    INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
-    WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_AUTH_SCHEME_NEGOTIATE, WINHTTP_AUTH_SCHEME_NTLM,
-    WINHTTP_AUTH_TARGET_PROXY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_LOW, WINHTTP_AUTOPROXY_CONFIG_URL,
-    WINHTTP_AUTOPROXY_OPTIONS, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_AUTOLOGON_POLICY,
-    WINHTTP_OPTION_PROXY, WINHTTP_PROXY_INFO, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE,
+    WinHttpQueryAuthSchemes, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetCredentials, WinHttpSetOption,
+    WinHttpSetTimeouts, INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_AUTH_SCHEME_NEGOTIATE,
+    WINHTTP_AUTH_SCHEME_NTLM, WINHTTP_AUTH_TARGET_PROXY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_LOW,
+    WINHTTP_AUTOPROXY_CONFIG_URL, WINHTTP_AUTOPROXY_OPTIONS, WINHTTP_FLAG_SECURE,
+    WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_PROXY, WINHTTP_PROXY_INFO,
+    WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
-use windows::Win32::Foundation::{GlobalFree, HGLOBAL};
 
 /// Proxy-Einstellung: leer = wie Windows; sonst Skript-Adresse oder `host:port`.
 static PROXY: Mutex<String> = Mutex::new(String::new());
@@ -45,15 +45,29 @@ fn proxy() -> Proxy {
     let lower = setting.to_lowercase();
     if setting.is_empty() {
         Proxy::Windows
-    } else if lower.starts_with("http://") || lower.starts_with("https://") || lower.ends_with(".dat") || lower.ends_with(".pac") {
+    } else if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.ends_with(".dat")
+        || lower.ends_with(".pac")
+    {
         Proxy::Script(setting)
     } else {
-        Proxy::Fixed(setting.trim_start_matches("http://").trim_end_matches('/').to_string())
+        Proxy::Fixed(
+            setting
+                .trim_start_matches("http://")
+                .trim_end_matches('/')
+                .to_string(),
+        )
     }
 }
 
 /// Wendet das Ergebnis eines Proxy-Skripts auf die Anfrage an.
-unsafe fn apply_script(session: &Handle, request: &Handle, script: &str, url: &str) -> Result<(), String> {
+unsafe fn apply_script(
+    session: &Handle,
+    request: &Handle,
+    script: &str,
+    url: &str,
+) -> Result<(), String> {
     let script = HSTRING::from(script);
     let mut options = WINHTTP_AUTOPROXY_OPTIONS {
         dwFlags: WINHTTP_AUTOPROXY_CONFIG_URL,
@@ -64,8 +78,12 @@ unsafe fn apply_script(session: &Handle, request: &Handle, script: &str, url: &s
     let mut info = WINHTTP_PROXY_INFO::default();
     WinHttpGetProxyForUrl(session.0, &HSTRING::from(url), &mut options, &mut info)
         .map_err(|e| format!("{} ({})", t("err.proxy_script"), e.message()))?;
-    let bytes = std::slice::from_raw_parts(&info as *const _ as *const u8, std::mem::size_of::<WINHTTP_PROXY_INFO>());
-    let result = WinHttpSetOption(Some(request.0), WINHTTP_OPTION_PROXY, Some(bytes)).map_err(|e| e.message());
+    let bytes = std::slice::from_raw_parts(
+        &info as *const _ as *const u8,
+        std::mem::size_of::<WINHTTP_PROXY_INFO>(),
+    );
+    let result = WinHttpSetOption(Some(request.0), WINHTTP_OPTION_PROXY, Some(bytes))
+        .map_err(|e| e.message());
     for text in [info.lpszProxy, info.lpszProxyBypass] {
         if !text.is_null() {
             let _ = GlobalFree(Some(HGLOBAL(text.0 as *mut _)));
@@ -124,7 +142,13 @@ pub struct Request<'a> {
 
 impl<'a> Request<'a> {
     pub fn get(url: &'a str) -> Request<'a> {
-        Request { method: "GET", url, headers: Vec::new(), body: None, timeout: 60_000 }
+        Request {
+            method: "GET",
+            url,
+            headers: Vec::new(),
+            body: None,
+            timeout: 60_000,
+        }
     }
 }
 
@@ -139,9 +163,15 @@ fn split_url(url: &str) -> Option<(bool, String, u16, String)> {
         Some(i) => rest.split_at(i),
         None => (rest, "/"),
     };
-    let default = if secure { INTERNET_DEFAULT_HTTPS_PORT } else { 80 };
+    let default = if secure {
+        INTERNET_DEFAULT_HTTPS_PORT
+    } else {
+        80
+    };
     let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !host.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => (host, port.parse().ok()?),
+        Some((host, port)) if !host.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+            (host, port.parse().ok()?)
+        }
         _ => (authority, default),
     };
     if host.is_empty() {
@@ -158,11 +188,27 @@ fn send(request: &Request) -> Result<(Response, u16), String> {
     let proxy = proxy();
     unsafe {
         let session = match &proxy {
-            Proxy::Windows => WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0),
-            Proxy::Script(_) => WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0),
-            Proxy::Fixed(address) => {
-                WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_NAMED_PROXY, &HSTRING::from(address.as_str()), w!("<local>"), 0)
-            }
+            Proxy::Windows => WinHttpOpen(
+                &agent,
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            ),
+            Proxy::Script(_) => WinHttpOpen(
+                &agent,
+                WINHTTP_ACCESS_TYPE_NO_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            ),
+            Proxy::Fixed(address) => WinHttpOpen(
+                &agent,
+                WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+                &HSTRING::from(address.as_str()),
+                w!("<local>"),
+                0,
+            ),
         };
         let session = Handle(session);
         if session.0.is_null() {
@@ -170,7 +216,12 @@ fn send(request: &Request) -> Result<(Response, u16), String> {
         }
         // Auflösen, Verbinden, Senden: 15 s; Warten auf Daten: je nach Anfrage.
         let _ = WinHttpSetTimeouts(session.0, 15_000, 15_000, 30_000, request.timeout);
-        let connection = Handle(WinHttpConnect(session.0, &HSTRING::from(host.as_str()), port, 0));
+        let connection = Handle(WinHttpConnect(
+            session.0,
+            &HSTRING::from(host.as_str()),
+            port,
+            0,
+        ));
         if connection.0.is_null() {
             return Err(server());
         }
@@ -181,7 +232,11 @@ fn send(request: &Request) -> Result<(Response, u16), String> {
             PCWSTR::null(),
             PCWSTR::null(),
             std::ptr::null(),
-            if secure { WINHTTP_FLAG_SECURE } else { Default::default() },
+            if secure {
+                WINHTTP_FLAG_SECURE
+            } else {
+                Default::default()
+            },
         ));
         if handle.0.is_null() {
             return Err(server());
@@ -191,20 +246,32 @@ fn send(request: &Request) -> Result<(Response, u16), String> {
         }
         // Erlaubt die Anmeldung mit dem Windows-Konto auch an Proxys außerhalb des Intranets.
         let policy = WINHTTP_AUTOLOGON_SECURITY_LEVEL_LOW.to_ne_bytes();
-        let _ = WinHttpSetOption(Some(handle.0), WINHTTP_OPTION_AUTOLOGON_POLICY, Some(&policy));
+        let _ = WinHttpSetOption(
+            Some(handle.0),
+            WINHTTP_OPTION_AUTOLOGON_POLICY,
+            Some(&policy),
+        );
 
         let headers: Vec<u16> = request.headers.join("\r\n").encode_utf16().collect();
         let headers = (!headers.is_empty()).then_some(headers);
         let (body, length) = match request.body {
-            Some(body) => (Some(body.as_ptr() as *const core::ffi::c_void), body.len() as u32),
+            Some(body) => (
+                Some(body.as_ptr() as *const core::ffi::c_void),
+                body.len() as u32,
+            ),
             None => (None, 0),
         };
         let mut authenticated = false;
         loop {
-            WinHttpSendRequest(handle.0, headers.as_deref(), body, length, length, 0).map_err(|_| server())?;
+            WinHttpSendRequest(handle.0, headers.as_deref(), body, length, length, 0)
+                .map_err(|_| server())?;
             WinHttpReceiveResponse(handle.0, std::ptr::null_mut()).map_err(|e| {
                 // Zeitüberschreitung beim Warten auf die Antwort deutlich benennen.
-                if e.code().0 as u32 & 0xFFFF == 12002 { t("err.timeout").to_string() } else { server() }
+                if e.code().0 as u32 & 0xFFFF == 12002 {
+                    t("err.timeout").to_string()
+                } else {
+                    server()
+                }
             })?;
             match query_number(&handle, WINHTTP_QUERY_STATUS_CODE).map(|s| s as u16) {
                 // Der Proxy verlangt eine Anmeldung: einmal mit dem Windows-Konto versuchen.
@@ -217,11 +284,27 @@ fn send(request: &Request) -> Result<(Response, u16), String> {
                         .into_iter()
                         .find(|scheme| supported & scheme != 0)
                         .ok_or_else(|| t("err.proxy_auth").to_string())?;
-                    WinHttpSetCredentials(handle.0, WINHTTP_AUTH_TARGET_PROXY, scheme, PCWSTR::null(), PCWSTR::null(), std::ptr::null_mut())
-                        .map_err(|_| t("err.proxy_auth").to_string())?;
+                    WinHttpSetCredentials(
+                        handle.0,
+                        WINHTTP_AUTH_TARGET_PROXY,
+                        scheme,
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        std::ptr::null_mut(),
+                    )
+                    .map_err(|_| t("err.proxy_auth").to_string())?;
                 }
                 Some(407) => return Err(t("err.proxy_auth").to_string()),
-                Some(status) => return Ok((Response { request: handle, _connection: connection, _session: session }, status)),
+                Some(status) => {
+                    return Ok((
+                        Response {
+                            request: handle,
+                            _connection: connection,
+                            _session: session,
+                        },
+                        status,
+                    ))
+                }
                 None => return Err(server()),
             }
         }
@@ -231,7 +314,9 @@ fn send(request: &Request) -> Result<(Response, u16), String> {
 /// Wie [`send`], verlangt aber Status 200.
 fn open(url: &str, accept: Option<&str>) -> Result<Response, String> {
     let mut request = Request::get(url);
-    request.headers.extend(accept.map(|a| format!("Accept: {a}")));
+    request
+        .headers
+        .extend(accept.map(|a| format!("Accept: {a}")));
     match send(&request)? {
         (response, 200) => Ok(response),
         (_, status) => Err(format!("{} (HTTP {status})", t("err.server"))),
@@ -270,12 +355,14 @@ pub fn stream(request: &Request, mut on_line: impl FnMut(&str) -> bool) -> Resul
         // Nur lesen, was schon da ist: sonst wartet Windows, bis der Puffer voll ist, und die
         // Stücke kämen erst am Ende an.
         let mut available = 0u32;
-        unsafe { WinHttpQueryDataAvailable(response.request.0, &mut available) }.map_err(|_| t("err.connection_lost").to_string())?;
+        unsafe { WinHttpQueryDataAvailable(response.request.0, &mut available) }
+            .map_err(|_| t("err.connection_lost").to_string())?;
         if available == 0 {
             break;
         }
         let want = (available as usize).min(chunk.len());
-        let n = read(&response, &mut chunk[..want]).ok_or_else(|| t("err.connection_lost").to_string())?;
+        let n = read(&response, &mut chunk[..want])
+            .ok_or_else(|| t("err.connection_lost").to_string())?;
         if n == 0 {
             break;
         }
@@ -297,7 +384,13 @@ pub fn stream(request: &Request, mut on_line: impl FnMut(&str) -> bool) -> Resul
 fn read(response: &Response, buffer: &mut [u8]) -> Option<usize> {
     let mut read = 0;
     unsafe {
-        WinHttpReadData(response.request.0, buffer.as_mut_ptr() as *mut _, buffer.len() as u32, &mut read).ok()?;
+        WinHttpReadData(
+            response.request.0,
+            buffer.as_mut_ptr() as *mut _,
+            buffer.len() as u32,
+            &mut read,
+        )
+        .ok()?;
     }
     Some(read as usize)
 }
@@ -311,7 +404,11 @@ pub fn get_text(url: &str, accept: Option<&str>) -> Option<String> {
 
 /// Lädt `url` nach `target`. `progress` erhält gelesene und erwartete Bytes (0, wenn unbekannt)
 /// und bricht mit `false` ab. Bei einem Fehler bleibt keine halbe Datei liegen.
-pub fn download(url: &str, target: &Path, mut progress: impl FnMut(u64, u64) -> bool) -> Result<(), String> {
+pub fn download(
+    url: &str,
+    target: &Path,
+    mut progress: impl FnMut(u64, u64) -> bool,
+) -> Result<(), String> {
     let response = open(url, None)?;
     let total = query_number(&response.request, WINHTTP_QUERY_CONTENT_LENGTH).unwrap_or(0);
     let result = (|| {
@@ -319,7 +416,8 @@ pub fn download(url: &str, target: &Path, mut progress: impl FnMut(u64, u64) -> 
         let mut chunk = vec![0u8; 256 * 1024];
         let mut done = 0u64;
         loop {
-            let n = read(&response, &mut chunk).ok_or_else(|| t("err.connection_lost").to_string())?;
+            let n =
+                read(&response, &mut chunk).ok_or_else(|| t("err.connection_lost").to_string())?;
             if n == 0 {
                 break;
             }
@@ -346,9 +444,18 @@ mod tests {
 
     #[test]
     fn splits_urls() {
-        assert_eq!(split_url("https://api.example.com/v1/models"), Some((true, "api.example.com".into(), 443, "/v1/models".into())));
-        assert_eq!(split_url("http://ki-server:11434/v1"), Some((false, "ki-server".into(), 11434, "/v1".into())));
-        assert_eq!(split_url("http://10.0.0.5"), Some((false, "10.0.0.5".into(), 80, "/".into())));
+        assert_eq!(
+            split_url("https://api.example.com/v1/models"),
+            Some((true, "api.example.com".into(), 443, "/v1/models".into()))
+        );
+        assert_eq!(
+            split_url("http://ki-server:11434/v1"),
+            Some((false, "ki-server".into(), 11434, "/v1".into()))
+        );
+        assert_eq!(
+            split_url("http://10.0.0.5"),
+            Some((false, "10.0.0.5".into(), 80, "/".into()))
+        );
         assert_eq!(split_url("ftp://x"), None);
         assert_eq!(split_url("https://"), None);
     }
@@ -379,8 +486,14 @@ mod tests {
     #[ignore]
     fn via_proxy() {
         set_proxy(&std::env::var("VORLESER_TEST_PROXY").unwrap_or_default());
-        let body = get_text("https://api.github.com/repos/Beseco/beseco-vorleser/releases/latest", None);
-        println!("Antwort: {:?}", body.as_deref().map(|b| &b[..b.len().min(80)]));
+        let body = get_text(
+            "https://api.github.com/repos/Beseco/beseco-vorleser/releases/latest",
+            None,
+        );
+        println!(
+            "Antwort: {:?}",
+            body.as_deref().map(|b| &b[..b.len().min(80)])
+        );
         assert!(body.is_some_and(|b| b.contains("tag_name")));
     }
 }

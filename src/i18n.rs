@@ -17,7 +17,10 @@ use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
 /// Wert der Einstellung `language` für „wie Windows“.
 pub const AUTO: &str = "auto";
 
-const BUILT_IN: [&str; 2] = [include_str!("../lang/de.lang"), include_str!("../lang/en.lang")];
+const BUILT_IN: [&str; 2] = [
+    include_str!("../lang/de.lang"),
+    include_str!("../lang/en.lang"),
+];
 const FALLBACK: &str = "en";
 
 pub struct Language {
@@ -38,7 +41,9 @@ fn parse(source: &str) -> Option<Language> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else { continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
         let (key, value) = (key.trim(), unescape(value.trim()));
         match key {
             "@code" => code = Some(value.to_lowercase()),
@@ -49,7 +54,11 @@ fn parse(source: &str) -> Option<Language> {
         }
     }
     let code = code?;
-    Some(Language { name: name.unwrap_or_else(|| code.clone()), code, texts })
+    Some(Language {
+        name: name.unwrap_or_else(|| code.clone()),
+        code,
+        texts,
+    })
 }
 
 fn unescape(value: &str) -> String {
@@ -73,7 +82,10 @@ fn unescape(value: &str) -> String {
 /// Ordner, aus denen zusätzliche Sprachdateien geladen werden.
 fn external_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("lang"))) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|p| p.join("lang")))
+    {
         dirs.push(dir);
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
@@ -85,13 +97,24 @@ fn external_dirs() -> Vec<PathBuf> {
 fn load() -> Vec<Language> {
     let mut languages: Vec<Language> = BUILT_IN.iter().filter_map(|source| parse(source)).collect();
     for dir in external_dirs() {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_none_or(|ext| !ext.eq_ignore_ascii_case("lang")) {
+            if path
+                .extension()
+                .is_none_or(|ext| !ext.eq_ignore_ascii_case("lang"))
+            {
                 continue;
             }
-            let Some(language) = std::fs::read_to_string(&path).ok().as_deref().and_then(parse) else { continue };
+            let Some(language) = std::fs::read_to_string(&path)
+                .ok()
+                .as_deref()
+                .and_then(parse)
+            else {
+                continue;
+            };
             // Eine Datei für eine vorhandene Sprache ergänzt oder verbessert deren Texte.
             match languages.iter_mut().find(|l| l.code == language.code) {
                 Some(existing) => {
@@ -111,7 +134,10 @@ fn languages_ref() -> &'static [Language] {
 
 /// Alle verfügbaren Sprachen als (Code, Name).
 pub fn languages() -> Vec<(&'static str, &'static str)> {
-    languages_ref().iter().map(|l| (l.code.as_str(), l.name.as_str())).collect()
+    languages_ref()
+        .iter()
+        .map(|l| (l.code.as_str(), l.name.as_str()))
+        .collect()
 }
 
 /// Sprachcode der Windows-Oberfläche, z. B. "de".
@@ -126,14 +152,20 @@ pub fn windows_language() -> String {
 pub fn init(setting: &str) {
     let languages = languages_ref();
     let find = |code: &str| languages.iter().position(|l| l.code == code);
-    let wanted = if setting == AUTO || setting.is_empty() { windows_language() } else { setting.to_lowercase() };
+    let wanted = if setting == AUTO || setting.is_empty() {
+        windows_language()
+    } else {
+        setting.to_lowercase()
+    };
     let index = find(&wanted).or_else(|| find(FALLBACK)).unwrap_or(0);
     CURRENT.store(index, Relaxed);
 }
 
 /// Code der eingestellten Sprache.
 pub fn current() -> &'static str {
-    languages_ref().get(CURRENT.load(Relaxed)).map_or(FALLBACK, |l| l.code.as_str())
+    languages_ref()
+        .get(CURRENT.load(Relaxed))
+        .map_or(FALLBACK, |l| l.code.as_str())
 }
 
 /// Text zum Schlüssel in der eingestellten Sprache, sonst auf Englisch, sonst der Schlüssel.
@@ -144,8 +176,11 @@ pub fn t(key: &'static str) -> &'static str {
 /// Wie [`t`], für zusammengesetzte Schlüssel; `None`, wenn es den Text in keiner Sprache gibt.
 pub fn lookup(key: &str) -> Option<&'static str> {
     let languages = languages_ref();
-    let find = |language: Option<&'static Language>| language.and_then(|l| l.texts.get(key)).map(String::as_str);
-    find(languages.get(CURRENT.load(Relaxed))).or_else(|| find(languages.iter().find(|l| l.code == FALLBACK)))
+    let find = |language: Option<&'static Language>| {
+        language.and_then(|l| l.texts.get(key)).map(String::as_str)
+    };
+    find(languages.get(CURRENT.load(Relaxed)))
+        .or_else(|| find(languages.iter().find(|l| l.code == FALLBACK)))
 }
 
 /// Zeigt eine gespeicherte Tastenkombination wie "Strg+Alt+V" in der Sprache der Oberfläche.
@@ -187,7 +222,12 @@ mod tests {
             let source = std::fs::read_to_string(entry.path()).unwrap();
             for part in source.split("t(\"").skip(1) {
                 let key = &part[..part.find('"').unwrap()];
-                let looks_like_key = key.contains('.') && key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_') && !key.ends_with(".xml") && !key.ends_with(".txt");
+                let looks_like_key = key.contains('.')
+                    && key.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_'
+                    })
+                    && !key.ends_with(".xml")
+                    && !key.ends_with(".txt");
                 if looks_like_key && !english.texts.contains_key(key) {
                     missing.push(key.to_string());
                 }
@@ -198,7 +238,10 @@ mod tests {
 
     #[test]
     fn parses_language_files() {
-        let language = parse("# Kommentar\n@code = FR\n@name = Français\nmenu.file = &Fichier\nx = a\\nb\\tc\n").unwrap();
+        let language = parse(
+            "# Kommentar\n@code = FR\n@name = Français\nmenu.file = &Fichier\nx = a\\nb\\tc\n",
+        )
+        .unwrap();
         assert_eq!(language.code, "fr");
         assert_eq!(language.name, "Français");
         assert_eq!(language.texts["menu.file"], "&Fichier");

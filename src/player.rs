@@ -6,16 +6,19 @@ use std::cell::RefCell;
 
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, ScreenToClient, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, ScreenToClient, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetForegroundWindow, GetWindowRect, LoadCursorW, RegisterClassW, SetForegroundWindow, SetWindowPos, ShowWindow,
-    TrackPopupMenu, HTCAPTION, HTCLIENT, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, MF_BYCOMMAND, MF_STRING,
-    SWP_NOACTIVATE, SWP_NOSIZE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, GetForegroundWindow, GetWindowRect, LoadCursorW, RegisterClassW,
+    SetForegroundWindow, SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HTCLIENT,
+    HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, MF_BYCOMMAND, MF_STRING, SWP_NOACTIVATE, SWP_NOSIZE,
+    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_NONOTIFY, TPM_RETURNCMD, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -100,7 +103,13 @@ fn layout(speed: &str) -> Layout {
         buttons.push((hit, x + 20.0, cy, 20.0));
         x += 42.0;
     }
-    Layout { width: x + 8.0 + MARGIN, avatar, text_x, buttons, speed: speed_rect }
+    Layout {
+        width: x + 8.0 + MARGIN,
+        avatar,
+        text_x,
+        buttons,
+        speed: speed_rect,
+    }
 }
 
 fn hit(l: &Layout, x: f32, y: f32) -> Option<Hit> {
@@ -108,7 +117,10 @@ fn hit(l: &Layout, x: f32, y: f32) -> Option<Hit> {
     if x >= sx && x <= sx + sw && y >= sy && y <= sy + sh {
         return Some(Hit::Speed);
     }
-    l.buttons.iter().find(|(_, cx, cy, r)| (x - cx).powi(2) + (y - cy).powi(2) <= r * r).map(|(hit, ..)| *hit)
+    l.buttons
+        .iter()
+        .find(|(_, cx, cy, r)| (x - cx).powi(2) + (y - cy).powi(2) <= r * r)
+        .map(|(hit, ..)| *hit)
 }
 
 /// Zeigt den Player oder aktualisiert ihn.
@@ -125,7 +137,12 @@ pub fn show(info: Info, on_action: fn(Action)) {
     PLAYER.with(|p| {
         let mut p = p.borrow_mut();
         let hover = p.as_ref().and_then(|player| player.hover);
-        *p = Some(Player { hwnd, info, hover, on_action });
+        *p = Some(Player {
+            hwnd,
+            info,
+            hover,
+            on_action,
+        });
     });
     if existing.is_none() {
         place(hwnd, &speed);
@@ -180,7 +197,10 @@ fn create() -> Option<HWND> {
 fn place(hwnd: HWND, speed: &str) {
     unsafe {
         let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
-        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
         if !GetMonitorInfoW(monitor, &mut info).as_bool() {
             return;
         }
@@ -190,7 +210,15 @@ fn place(hwnd: HWND, speed: &str) {
         let height = ((HEIGHT + 2.0 * MARGIN) * scale) as i32;
         let x = (work.left + work.right - width) / 2;
         let y = work.bottom - height - (12.0 * scale) as i32;
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -204,29 +232,88 @@ fn repaint() {
         }
         let dpi = unsafe { GetDpiForWindow(player.hwnd) }.max(96);
         let l = layout(&player.info.speed);
-        paint::draw_layered(player.hwnd, rect.left, rect.top, l.width, HEIGHT + 2.0 * MARGIN, dpi, |c| draw(c, player, &l));
+        paint::draw_layered(
+            player.hwnd,
+            rect.left,
+            rect.top,
+            l.width,
+            HEIGHT + 2.0 * MARGIN,
+            dpi,
+            |c| draw(c, player, &l),
+        );
     });
 }
 
 fn draw(c: &Canvas, player: &Player, l: &Layout) {
     let p = theme::palette();
     let body_w = l.width - 2.0 * MARGIN;
-    c.shadow(MARGIN, MARGIN, body_w, HEIGHT, HEIGHT / 2.0, 10.0, if p.dark { 0.4 } else { 0.22 });
+    c.shadow(
+        MARGIN,
+        MARGIN,
+        body_w,
+        HEIGHT,
+        HEIGHT / 2.0,
+        10.0,
+        if p.dark { 0.4 } else { 0.22 },
+    );
     c.fill_round(MARGIN, MARGIN, body_w, HEIGHT, HEIGHT / 2.0, p.surface);
     c.stroke_round(MARGIN, MARGIN, body_w, HEIGHT, HEIGHT / 2.0, p.border, 1.0);
 
     let (cx, cy, r) = l.avatar;
     c.hedgehog(cx, cy, 2.0 * r + 4.0);
-    c.text(&player.info.voice, l.text_x, MARGIN + 12.0, 128.0, 20.0, 13.0, true, p.text, Align::Left);
-    let sub = if player.info.paused { t("player.paused").to_string() } else { player.info.progress.clone() };
-    c.text(&sub, l.text_x, MARGIN + 32.0, 128.0, 18.0, 11.5, false, p.muted, Align::Left);
+    c.text(
+        &player.info.voice,
+        l.text_x,
+        MARGIN + 12.0,
+        128.0,
+        20.0,
+        13.0,
+        true,
+        p.text,
+        Align::Left,
+    );
+    let sub = if player.info.paused {
+        t("player.paused").to_string()
+    } else {
+        player.info.progress.clone()
+    };
+    c.text(
+        &sub,
+        l.text_x,
+        MARGIN + 32.0,
+        128.0,
+        18.0,
+        11.5,
+        false,
+        p.muted,
+        Align::Left,
+    );
 
     for &(hit, cx, cy, r) in &l.buttons {
         let hover = player.hover == Some(hit);
         match hit {
             Hit::PlayPause => {
-                c.circle(cx, cy, r, if hover { p.accent.mix(p.text, 0.15) } else { p.accent });
-                c.icon(if player.info.paused { Icon::Play } else { Icon::Pause }, cx, cy, 20.0, p.on_accent);
+                c.circle(
+                    cx,
+                    cy,
+                    r,
+                    if hover {
+                        p.accent.mix(p.text, 0.15)
+                    } else {
+                        p.accent
+                    },
+                );
+                c.icon(
+                    if player.info.paused {
+                        Icon::Play
+                    } else {
+                        Icon::Pause
+                    },
+                    cx,
+                    cy,
+                    20.0,
+                    p.on_accent,
+                );
             }
             _ => {
                 if hover {
@@ -238,18 +325,52 @@ fn draw(c: &Canvas, player: &Player, l: &Layout) {
                     Hit::Open => (Icon::Open, 16.0),
                     _ => (Icon::Close, 14.0),
                 };
-                c.icon(icon, cx, cy, size, if matches!(hit, Hit::Open | Hit::Stop) { p.muted } else { p.text });
+                c.icon(
+                    icon,
+                    cx,
+                    cy,
+                    size,
+                    if matches!(hit, Hit::Open | Hit::Stop) {
+                        p.muted
+                    } else {
+                        p.text
+                    },
+                );
             }
         }
     }
     let (x, y, w, h) = l.speed;
-    c.fill_round(x, y, w, h, h / 2.0, if player.hover == Some(Hit::Speed) { p.raised } else { p.ground });
+    c.fill_round(
+        x,
+        y,
+        w,
+        h,
+        h / 2.0,
+        if player.hover == Some(Hit::Speed) {
+            p.raised
+        } else {
+            p.ground
+        },
+    );
     c.stroke_round(x, y, w, h, h / 2.0, p.border, 1.0);
-    c.text(&player.info.speed, x, y, w, h, 14.0, true, p.text, Align::Center);
+    c.text(
+        &player.info.speed,
+        x,
+        y,
+        w,
+        h,
+        14.0,
+        true,
+        p.text,
+        Align::Center,
+    );
 }
 
 fn local_point(hwnd: HWND, lparam: LPARAM, screen: bool) -> (f32, f32) {
-    let mut pt = POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 };
+    let mut pt = POINT {
+        x: (lparam.0 & 0xffff) as i16 as i32,
+        y: ((lparam.0 >> 16) & 0xffff) as i16 as i32,
+    };
     unsafe {
         if screen {
             let _ = ScreenToClient(hwnd, &mut pt);
@@ -267,7 +388,11 @@ fn hit_at(hwnd: HWND, lparam: LPARAM, screen: bool) -> Option<Hit> {
 
 /// Menü der Geschwindigkeiten über dem Knopf; liefert den gewählten Index.
 fn choose_rate(hwnd: HWND) -> Option<usize> {
-    let (rates, current) = PLAYER.with(|p| p.borrow().as_ref().map(|player| (player.info.rates.clone(), player.info.rate)))?;
+    let (rates, current) = PLAYER.with(|p| {
+        p.borrow()
+            .as_ref()
+            .map(|player| (player.info.rates.clone(), player.info.rate))
+    })?;
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         for (i, label) in rates.iter().enumerate() {
@@ -296,12 +421,25 @@ fn choose_rate(hwnd: HWND) -> Option<usize> {
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_NCHITTEST => LRESULT(if hit_at(hwnd, lparam, true).is_some() { HTCLIENT } else { HTCAPTION } as isize),
+        WM_NCHITTEST => LRESULT(if hit_at(hwnd, lparam, true).is_some() {
+            HTCLIENT
+        } else {
+            HTCAPTION
+        } as isize),
         WM_MOUSEMOVE => {
             let hover = hit_at(hwnd, lparam, false);
-            let changed = PLAYER.with(|p| p.borrow_mut().as_mut().is_some_and(|player| std::mem::replace(&mut player.hover, hover) != hover));
+            let changed = PLAYER.with(|p| {
+                p.borrow_mut()
+                    .as_mut()
+                    .is_some_and(|player| std::mem::replace(&mut player.hover, hover) != hover)
+            });
             unsafe {
-                let mut track = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
                 let _ = TrackMouseEvent(&mut track);
             }
             if changed {

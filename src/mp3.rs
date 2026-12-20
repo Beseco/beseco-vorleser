@@ -52,8 +52,15 @@ fn read_wav(bytes: &[u8]) -> Option<Pcm> {
     if !(tag == 1 || tag == 0xFFFE) || bits != 16 || channels == 0 || rate == 0 {
         return None;
     }
-    let samples = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-    Some(Pcm { channels, rate, samples })
+    let samples = data
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .collect();
+    Some(Pcm {
+        channels,
+        rate,
+        samples,
+    })
 }
 
 /// Rechnet auf `target` Hz um (lineare Interpolation; für Sprache unhörbar).
@@ -188,7 +195,13 @@ mod tests {
         let dir = std::env::temp_dir();
         let source = dir.join("vorleser_sapi_test.wav");
         let target = dir.join("vorleser_sapi_test.mp3");
-        crate::tts::save_wav(None, 0, "Das ist ein Test für den MP3-Export.", &source.to_string_lossy()).unwrap();
+        crate::tts::save_wav(
+            None,
+            0,
+            "Das ist ein Test für den MP3-Export.",
+            &source.to_string_lossy(),
+        )
+        .unwrap();
         let format = read_wav(&std::fs::read(&source).unwrap()).map(|p| (p.channels, p.rate));
         wav_to_mp3(&source, target.to_str().unwrap()).unwrap();
         let size = std::fs::metadata(&target).unwrap().len();
@@ -205,7 +218,9 @@ mod tests {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
-        let tone: Vec<i16> = (0..44_100).map(|i| ((i as f64 * 0.06).sin() * 8000.0) as i16).collect();
+        let tone: Vec<i16> = (0..44_100)
+            .map(|i| ((i as f64 * 0.06).sin() * 8000.0) as i16)
+            .collect();
         let dir = std::env::temp_dir();
         let source = dir.join("vorleser_mp3_test.wav");
         let target = dir.join("vorleser_mp3_test.mp3");
@@ -215,7 +230,11 @@ mod tests {
         let _ = std::fs::remove_file(&source);
         let _ = std::fs::remove_file(&target);
         // 2 s bei 96 kbit/s sind rund 24 KB; eine MP3-Datei beginnt mit ID3-Kopf oder Rahmen-Sync.
-        assert!(bytes.len() > 15_000 && bytes.len() < 40_000, "Größe {}", bytes.len());
+        assert!(
+            bytes.len() > 15_000 && bytes.len() < 40_000,
+            "Größe {}",
+            bytes.len()
+        );
         let frame_sync = bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0;
         assert!(bytes.starts_with(b"ID3") || frame_sync);
     }

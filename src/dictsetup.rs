@@ -13,15 +13,15 @@ use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, LoadCursorW, MessageBoxW, PostMessageW,
-    RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, BS_DEFPUSHBUTTON,
-    CW_USEDEFAULT, HMENU, IDC_ARROW, MB_ICONQUESTION, MB_YESNO, IDYES, SW_SHOW, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT, WNDCLASSW, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_EX_CONTROLPARENT, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
-    WS_VSCROLL,
+    RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow,
+    BS_DEFPUSHBUTTON, CW_USEDEFAULT, HMENU, IDC_ARROW, IDYES, MB_ICONQUESTION, MB_YESNO, SW_SHOW,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT, WNDCLASSW,
+    WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CONTROLPARENT, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE, WS_VSCROLL,
 };
 
-use crate::i18n::{self, t};
 use crate::dictation::{self, MODELS};
+use crate::i18n::{self, t};
 use crate::window::message_font;
 
 const ID_LIST: u32 = 10;
@@ -79,7 +79,9 @@ pub fn open(owner: Option<HWND>, on_change: fn(Option<String>)) {
         return;
     }
     unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else { return };
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
         let class = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
@@ -94,7 +96,12 @@ pub fn open(owner: Option<HWND>, on_change: fn(Option<String>)) {
         let dpi = GetDpiForSystem();
         let px = |value: i32| value * dpi as i32 / 96;
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
-        let mut frame = RECT { left: 0, top: 0, right: px(540), bottom: px(340) };
+        let mut frame = RECT {
+            left: 0,
+            top: 0,
+            right: px(540),
+            bottom: px(340),
+        };
         let _ = AdjustWindowRectExForDpi(&mut frame, style, false, WS_EX_CONTROLPARENT, dpi);
         let Ok(window) = CreateWindowExW(
             WS_EX_CONTROLPARENT,
@@ -114,7 +121,14 @@ pub fn open(owner: Option<HWND>, on_change: fn(Option<String>)) {
         };
 
         let font = message_font(window);
-        let child = |class: PCWSTR, text: &str, style: u32, id: u32, x: i32, y: i32, width: i32, height: i32| {
+        let child = |class: PCWSTR,
+                     text: &str,
+                     style: u32,
+                     id: u32,
+                     x: i32,
+                     y: i32,
+                     width: i32,
+                     height: i32| {
             let control = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
@@ -130,22 +144,66 @@ pub fn open(owner: Option<HWND>, on_change: fn(Option<String>)) {
                 None,
             )
             .unwrap_or_default();
-            SendMessageW(control, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            SendMessageW(
+                control,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(1)),
+            );
             control
         };
         let tab = WS_TABSTOP.0;
-        child(
-            w!("STATIC"),
-            t("dict.intro"),
-            0, 0, 16, 12, 508, 44,
+        child(w!("STATIC"), t("dict.intro"), 0, 0, 16, 12, 508, 44);
+        let list = child(
+            w!("LISTBOX"),
+            "",
+            tab | LBS_NOTIFY | WS_VSCROLL.0 | WS_BORDER.0,
+            ID_LIST,
+            16,
+            62,
+            508,
+            140,
         );
-        let list = child(w!("LISTBOX"), "", tab | LBS_NOTIFY | WS_VSCROLL.0 | WS_BORDER.0, ID_LIST, 16, 62, 508, 140);
         let status = child(w!("STATIC"), "", 0, 0, 16, 212, 508, 62);
-        let download = child(w!("BUTTON"), t("ai.download"), tab | BS_DEFPUSHBUTTON as u32, ID_DOWNLOAD, 16, 290, 140, 30);
-        let remove = child(w!("BUTTON"), t("ai.remove"), tab, ID_REMOVE, 164, 290, 120, 30);
-        child(w!("BUTTON"), t("ai.close"), tab, ID_CLOSE, 404, 290, 120, 30);
+        let download = child(
+            w!("BUTTON"),
+            t("ai.download"),
+            tab | BS_DEFPUSHBUTTON as u32,
+            ID_DOWNLOAD,
+            16,
+            290,
+            140,
+            30,
+        );
+        let remove = child(
+            w!("BUTTON"),
+            t("ai.remove"),
+            tab,
+            ID_REMOVE,
+            164,
+            290,
+            120,
+            30,
+        );
+        child(
+            w!("BUTTON"),
+            t("ai.close"),
+            tab,
+            ID_CLOSE,
+            404,
+            290,
+            120,
+            30,
+        );
 
-        let c = Controls { window, list, status, download, remove, font };
+        let c = Controls {
+            window,
+            list,
+            status,
+            download,
+            remove,
+            font,
+        };
         CONTROLS.with(|cell| cell.set(Some(c)));
         ON_CHANGE.with(|cell| cell.set(Some(on_change)));
         fill(&c, Some(1));
@@ -169,7 +227,12 @@ unsafe fn fill(c: &Controls, select: Option<usize>) {
             format!("{} MB", megabytes(model.size))
         };
         let line = HSTRING::from(format!("{description} – {state}"));
-        SendMessageW(c.list, LB_ADDSTRING, None, Some(LPARAM(line.as_ptr() as isize)));
+        SendMessageW(
+            c.list,
+            LB_ADDSTRING,
+            None,
+            Some(LPARAM(line.as_ptr() as isize)),
+        );
     }
     if let Some(row) = select {
         SendMessageW(c.list, LB_SETCURSEL, Some(WPARAM(row)), None);
@@ -231,7 +294,12 @@ fn start_download(c: &Controls) {
     let target = c.window.0 as isize;
     std::thread::spawn(move || {
         let post = |msg: u32, wparam: usize, lparam: isize| unsafe {
-            let _ = PostMessageW(Some(HWND(target as *mut _)), msg, WPARAM(wparam), LPARAM(lparam));
+            let _ = PostMessageW(
+                Some(HWND(target as *mut _)),
+                msg,
+                WPARAM(wparam),
+                LPARAM(lparam),
+            );
         };
         let mut last = (2usize, -1isize);
         let result = dictation::install(&MODELS[index], |is_model, done, total| {
@@ -256,10 +324,7 @@ fn on_done(c: &Controls, ok: bool) {
     if ok {
         let id = index.map(|i| MODELS[i].key.to_string());
         unsafe { fill(c, index) };
-        set_status(
-            c,
-            t("dict.done"),
-        );
+        set_status(c, t("dict.done"));
         if let Some(on_change) = ON_CHANGE.with(|cell| cell.get()) {
             on_change(id);
         }
@@ -278,7 +343,13 @@ fn remove_selected(c: &Controls) {
     let voice = &MODELS[index];
     let question = HSTRING::from(t("dict.remove_question"));
     unsafe {
-        if MessageBoxW(Some(c.window), &question, w!("Hedgie"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+        if MessageBoxW(
+            Some(c.window),
+            &question,
+            w!("Hedgie"),
+            MB_YESNO | MB_ICONQUESTION,
+        ) != IDYES
+        {
             return;
         }
     }
@@ -306,7 +377,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
             }
             (WM_PROGRESS, Some(c)) => {
-                let what = if wparam.0 == 0 { t("dict.downloading_engine") } else { t("dict.downloading_model") };
+                let what = if wparam.0 == 0 {
+                    t("dict.downloading_engine")
+                } else {
+                    t("dict.downloading_model")
+                };
                 set_status(&c, &format!("{what} … {} %", lparam.0));
             }
             (WM_DONE, Some(c)) => on_done(&c, wparam.0 == 1),

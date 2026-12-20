@@ -11,10 +11,10 @@
 )]
 
 mod ai;
-mod audio;
 mod aicheck;
 mod aisetup;
 mod aivoices;
+mod audio;
 mod config;
 mod dictation;
 mod dictbar;
@@ -56,34 +56,32 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
 };
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
     OPENFILENAMEW,
 };
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT,
 };
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SendMessageW, WM_COPYDATA,
-    AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreateMenu, IDYES, MB_ICONQUESTION,
-    MB_ICONWARNING, MB_YESNO, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, IsDialogMessageW,
-    MessageBoxW, SW_SHOWNORMAL,
-    PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, TranslateMessage, HMENU, MB_ICONERROR, MB_ICONINFORMATION,
-    MB_SETFOREGROUND, MENU_ITEM_FLAGS, MF_BYCOMMAND,
-    MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, WINDOW_EX_STYLE, WM_APP,
-    WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+    AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreateMenu, CreatePopupMenu,
+    CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW,
+    GetMessageW, IsDialogMessageW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SendMessageW, TranslateMessage, HMENU, IDYES, MB_ICONERROR,
+    MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_SETFOREGROUND, MB_YESNO,
+    MENU_ITEM_FLAGS, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
+    SW_SHOWNORMAL, WINDOW_EX_STYLE, WM_APP, WM_COPYDATA, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY,
+    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
 };
 
 use config::Config;
@@ -274,7 +272,13 @@ struct Follow {
 
 impl Follow {
     fn new(base: u32, end: u32, restore: (u32, u32)) -> Follow {
-        Follow { base, restore, pos: base, end, pane: window::Pane::Text }
+        Follow {
+            base,
+            restore,
+            pos: base,
+            end,
+            pane: window::Pane::Text,
+        }
     }
 
     fn in_pane(self, pane: window::Pane) -> Follow {
@@ -285,7 +289,9 @@ impl Follow {
 /// Zeilenenden so, wie das Textfeld sie speichert. Der gesprochene Text muss zeichengenau dem
 /// angezeigten entsprechen, sonst trifft die Markierung beim Mitlesen das falsche Wort.
 fn to_crlf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n")
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\r\n")
 }
 
 thread_local! {
@@ -314,7 +320,8 @@ static AI_BUSY: AtomicBool = AtomicBool::new(false);
 /// Woran die KI gerade arbeitet: Zusammenfassung (false) oder Korrektur (true).
 static AI_CORRECTING: AtomicBool = AtomicBool::new(false);
 /// Erkannter Text des Diktats, der noch ins Fenster muss.
-static DICT_TEXTS: std::sync::Mutex<std::collections::VecDeque<String>> = std::sync::Mutex::new(std::collections::VecDeque::new());
+static DICT_TEXTS: std::sync::Mutex<std::collections::VecDeque<String>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
 static DICT_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 /// „Abbrechen“ während die KI schreibt.
 static AI_CANCEL: AtomicBool = AtomicBool::new(false);
@@ -329,14 +336,24 @@ fn ai_streamer(hwnd: isize, show: bool) -> impl FnMut(&str) -> bool {
     move |text: &str| {
         if text.is_empty() && ai::RETRY_WAIT.load(Ordering::Relaxed) > 0 {
             unsafe {
-                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_AI_DELTA, WPARAM(1), LPARAM(0));
+                let _ = PostMessageW(
+                    Some(HWND(hwnd as *mut _)),
+                    WM_AI_DELTA,
+                    WPARAM(1),
+                    LPARAM(0),
+                );
             }
         }
         if show && !text.is_empty() && last.elapsed() >= std::time::Duration::from_millis(120) {
             last = std::time::Instant::now();
             *AI_PARTIAL.lock().unwrap() = text.to_string();
             unsafe {
-                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_AI_DELTA, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(
+                    Some(HWND(hwnd as *mut _)),
+                    WM_AI_DELTA,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
             }
         }
         !AI_CANCEL.load(Ordering::Relaxed)
@@ -348,7 +365,8 @@ static AI_MINUTES: AtomicBool = AtomicBool::new(false);
 static TRANSCRIBING: AtomicBool = AtomicBool::new(false);
 static TRANSCRIBE_CANCEL: AtomicBool = AtomicBool::new(false);
 /// Ergebnis der Abschrift: Dateiname, Dauer in Sekunden und Abschnitte (Anfang, Text).
-static TRANSCRIPT: std::sync::Mutex<Option<Result<(String, f64, Vec<(f64, String)>), String>>> = std::sync::Mutex::new(None);
+static TRANSCRIPT: std::sync::Mutex<Option<Result<(String, f64, Vec<(f64, String)>), String>>> =
+    std::sync::Mutex::new(None);
 /// Die laufende Korrektur gilt einem Diktat in einem anderen Programm.
 static AI_FOR_PROGRAM: AtomicBool = AtomicBool::new(false);
 /// Name in der Diktier-Pille, wenn ins eigene Fenster diktiert wird.
@@ -390,8 +408,31 @@ impl App {
         }
         tts.set_rate(cfg.rate);
         // Der Testlauf bleibt stumm.
-        tts.set_volume(if TEST_MODE.load(Ordering::Relaxed) { 0 } else { cfg.volume });
-        let mut app = App { hwnd, tts, cfg, state: State::Idle, retry: None, follow: None, dictation: None, dict_target: DictTarget::Window, dict_typed: String::new(), dict_correct_pending: false, dict_skip_correct: false, dict_session: String::new(), dict_read_pending: false, dict_reading_back: false, dict_waiting: Vec::new(), player_on: false, player_sentences: Vec::new(), temp_voice: None };
+        tts.set_volume(if TEST_MODE.load(Ordering::Relaxed) {
+            0
+        } else {
+            cfg.volume
+        });
+        let mut app = App {
+            hwnd,
+            tts,
+            cfg,
+            state: State::Idle,
+            retry: None,
+            follow: None,
+            dictation: None,
+            dict_target: DictTarget::Window,
+            dict_typed: String::new(),
+            dict_correct_pending: false,
+            dict_skip_correct: false,
+            dict_session: String::new(),
+            dict_read_pending: false,
+            dict_reading_back: false,
+            dict_waiting: Vec::new(),
+            player_on: false,
+            player_sentences: Vec::new(),
+            temp_voice: None,
+        };
         documents::SKIP_PAGE_EDGES.store(app.cfg.skip_page_edges, Ordering::Relaxed);
         app.add_icon();
         app.register_hotkeys();
@@ -403,7 +444,12 @@ impl App {
         }
         app.show_assistant();
         if !TEST_MODE.load(Ordering::Relaxed) {
-            update::start(hwnd, WM_UPDATE, app.cfg.update_check, app.cfg.last_update_check);
+            update::start(
+                hwnd,
+                WM_UPDATE,
+                app.cfg.update_check,
+                app.cfg.last_update_check,
+            );
         }
         Ok(app)
     }
@@ -498,7 +544,8 @@ impl App {
             set_autostart(values.autostart);
         }
         self.apply_ai_settings(values.provider, values.correction_custom);
-        let needs_ai_setup = values.assistant != self.cfg.assistant && self.set_assistant(values.assistant);
+        let needs_ai_setup =
+            values.assistant != self.cfg.assistant && self.set_assistant(values.assistant);
         self.cfg.hotkey_read = values.hotkey_read;
         self.cfg.hotkey_pause = values.hotkey_pause;
         self.cfg.hotkey_menu = values.hotkey_menu;
@@ -527,7 +574,13 @@ impl App {
         }
         update::set_enabled(values.update_check);
         self.cfg.save();
-        for id in [HOTKEY_READ, HOTKEY_PAUSE, HOTKEY_MENU, HOTKEY_OCR, HOTKEY_DICTATE] {
+        for id in [
+            HOTKEY_READ,
+            HOTKEY_PAUSE,
+            HOTKEY_MENU,
+            HOTKEY_OCR,
+            HOTKEY_DICTATE,
+        ] {
             unsafe {
                 let _ = UnregisterHotKey(Some(self.hwnd), id);
             }
@@ -544,14 +597,29 @@ impl App {
     /// Mini-Pille am Bildschirmrand: sichtbar, solange das Fenster zu ist und weder Diktat noch
     /// Mini-Player laufen (wenn so eingestellt).
     fn update_pill(&self) {
-        let show = self.cfg.close_to_pill && !window::is_open() && !dictbar::visible() && !player::visible();
+        let show = self.cfg.close_to_pill
+            && !window::is_open()
+            && !dictbar::visible()
+            && !player::visible();
         if !show {
             minipill::hide();
             return;
         }
-        let key = |value: &str| if value.trim().is_empty() { t("help.off").to_string() } else { i18n::hotkey(value) };
-        let hint = t("pill.hint").replacen("{}", &key(&self.cfg.hotkey_dictate), 1).replacen("{}", &key(&self.cfg.hotkey_read), 1);
-        let position = self.cfg.pill_position.split_once(',').and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)));
+        let key = |value: &str| {
+            if value.trim().is_empty() {
+                t("help.off").to_string()
+            } else {
+                i18n::hotkey(value)
+            }
+        };
+        let hint = t("pill.hint")
+            .replacen("{}", &key(&self.cfg.hotkey_dictate), 1)
+            .replacen("{}", &key(&self.cfg.hotkey_read), 1);
+        let position = self
+            .cfg
+            .pill_position
+            .split_once(',')
+            .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)));
         minipill::show(&hint, position, on_pill_action);
     }
 
@@ -561,7 +629,15 @@ impl App {
         let mut value = [0u16; 8];
         let mut size = (value.len() * 2) as u32;
         let status = unsafe {
-            RegGetValueW(HKEY_CURRENT_USER, INSTALLER_KEY, w!("Assistant"), RRF_RT_REG_SZ, None, Some(value.as_mut_ptr() as *mut _), Some(&mut size))
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                INSTALLER_KEY,
+                w!("Assistant"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(value.as_mut_ptr() as *mut _),
+                Some(&mut size),
+            )
         };
         if status == ERROR_SUCCESS && !config::is_read_only() {
             self.cfg.assistant = value[0] == b'1' as u16;
@@ -588,23 +664,49 @@ impl App {
         window::set_assistant(self.cfg.assistant);
         let labels: Vec<&str> = ai::Summary::ALL.iter().map(|s| summary_label(*s)).collect();
         let mode = ai::Summary::from_code(&self.cfg.summary_mode);
-        window::set_summary_modes(&labels, ai::Summary::ALL.iter().position(|s| *s == mode).unwrap_or(0));
+        window::set_summary_modes(
+            &labels,
+            ai::Summary::ALL
+                .iter()
+                .position(|s| *s == mode)
+                .unwrap_or(0),
+        );
         let provider = self.provider();
         let status = if provider.is_ready() {
-            t("assist.status").replace("{}", &format!("{} · {}", provider_name(provider.kind), provider.model))
+            t("assist.status").replace(
+                "{}",
+                &format!("{} · {}", provider_name(provider.kind), provider.model),
+            )
         } else {
             t("assist.not_configured").to_string()
         };
         window::set_ai_status(&status);
         window::set_ai_ready(provider.is_ready());
-        let labels: Vec<&str> = ai::Correction::ALL.iter().map(|c| correction_label(*c)).collect();
+        let labels: Vec<&str> = ai::Correction::ALL
+            .iter()
+            .map(|c| correction_label(*c))
+            .collect();
         let correction = ai::Correction::from_code(&self.cfg.correction_mode);
-        window::set_correction_modes(&labels, ai::Correction::ALL.iter().position(|c| *c == correction).unwrap_or(0));
+        window::set_correction_modes(
+            &labels,
+            ai::Correction::ALL
+                .iter()
+                .position(|c| *c == correction)
+                .unwrap_or(0),
+        );
         if self.dictation.is_none() {
-            let hint = if dictation::best_installed().is_some() { t("assist.dict_hint") } else { t("assist.dict_not_set_up") };
+            let hint = if dictation::best_installed().is_some() {
+                t("assist.dict_hint")
+            } else {
+                t("assist.dict_not_set_up")
+            };
             window::set_dictating(false, hint);
         }
-        let anywhere = if self.cfg.hotkey_dictate.trim().is_empty() { t("help.off").to_string() } else { i18n::hotkey(&self.cfg.hotkey_dictate) };
+        let anywhere = if self.cfg.hotkey_dictate.trim().is_empty() {
+            t("help.off").to_string()
+        } else {
+            i18n::hotkey(&self.cfg.hotkey_dictate)
+        };
         window::set_dict_hint(&t("assist.dict_anywhere").replace("{}", &anywhere));
     }
 
@@ -630,7 +732,9 @@ impl App {
             self.refresh_menu_bar();
             return true;
         }
-        let Some(model) = dictation::best_installed() else { return false };
+        let Some(model) = dictation::best_installed() else {
+            return false;
+        };
         // Sonst nähme das Mikrofon die eigene Sprachausgabe auf.
         self.stop();
         DICT_GOT_TEXT.store(false, Ordering::Relaxed);
@@ -639,7 +743,12 @@ impl App {
             Ok(recorder) => recorder,
             Err(error) => {
                 unsafe {
-                    MessageBoxW(window::visible(), &HSTRING::from(error), APP_NAME, MB_ICONWARNING);
+                    MessageBoxW(
+                        window::visible(),
+                        &HSTRING::from(error),
+                        APP_NAME,
+                        MB_ICONWARNING,
+                    );
                 }
                 return true;
             }
@@ -682,7 +791,12 @@ impl App {
             DictTarget::Window => APP_NAME_TEXT.to_string(),
             DictTarget::Program(hwnd) => typing::program_name(HWND(hwnd as *mut _)),
         };
-        dictbar::show(&program, self.provider().is_ready(), Some(recorder.level_meter()), on_dictbar_action);
+        dictbar::show(
+            &program,
+            self.provider().is_ready(),
+            Some(recorder.level_meter()),
+            on_dictbar_action,
+        );
         minipill::hide();
         self.dictation = Some(recorder);
         self.dict_target = target;
@@ -712,7 +826,14 @@ impl App {
             };
             dictbar::set_state(bar);
             if running {
-                window::set_dictating(true, if state == 2 { t("assist.dict_silent") } else { t("assist.dict_listening") });
+                window::set_dictating(
+                    true,
+                    if state == 2 {
+                        t("assist.dict_silent")
+                    } else {
+                        t("assist.dict_listening")
+                    },
+                );
             }
             return;
         }
@@ -721,14 +842,23 @@ impl App {
         window::set_dictating(false, "");
         dictbar::hide();
         unsafe {
-            MessageBoxW(window::visible(), &HSTRING::from(error), APP_NAME, MB_ICONWARNING);
+            MessageBoxW(
+                window::visible(),
+                &HSTRING::from(error),
+                APP_NAME,
+                MB_ICONWARNING,
+            );
         }
     }
 
     fn on_dict_text(&mut self) {
         let texts: Vec<String> = DICT_TEXTS.lock().unwrap().drain(..).collect();
         for text in texts {
-            let text = if self.cfg.dict_clean_fillers { dictation::remove_fillers(&text) } else { text };
+            let text = if self.cfg.dict_clean_fillers {
+                dictation::remove_fillers(&text)
+            } else {
+                text
+            };
             if text.is_empty() {
                 continue; // Nur „äh“ gesagt.
             }
@@ -746,7 +876,9 @@ impl App {
     /// Tippt wartenden Text, aber nur ins Zielprogramm: Ist gerade ein anderes Fenster vorn,
     /// wartet er, bis das Zielprogramm wieder vorn ist (nie in ein fremdes Fenster).
     fn flush_dictation(&mut self) -> bool {
-        let DictTarget::Program(target) = self.dict_target else { return true };
+        let DictTarget::Program(target) = self.dict_target else {
+            return true;
+        };
         if self.dict_waiting.is_empty() {
             return true;
         }
@@ -767,7 +899,11 @@ impl App {
             return; // Ein neues Diktat läuft schon.
         }
         self.show_assistant();
-        dictbar::set_state(if self.flush_dictation() { dictbar::State::Finished } else { dictbar::State::Waiting });
+        dictbar::set_state(if self.flush_dictation() {
+            dictbar::State::Finished
+        } else {
+            dictbar::State::Waiting
+        });
         if let Some(error) = DICT_ERROR.lock().unwrap().take() {
             tray::balloon(self.hwnd, APP_NAME_TEXT, &error);
         }
@@ -779,7 +915,13 @@ impl App {
             self.read_back_dictation();
         } else if std::mem::take(&mut self.dict_correct_pending) {
             self.correct_dictation();
-        } else if !skip && got_text && self.dict_target == DictTarget::Window && self.cfg.dict_auto_correct && self.provider().is_ready() && window::text().is_some() {
+        } else if !skip
+            && got_text
+            && self.dict_target == DictTarget::Window
+            && self.cfg.dict_auto_correct
+            && self.provider().is_ready()
+            && window::text().is_some()
+        {
             self.correct();
         }
     }
@@ -800,7 +942,10 @@ impl App {
             return;
         }
         let provider = self.provider();
-        if !provider.is_ready() || self.dict_typed.trim().is_empty() || AI_BUSY.swap(true, Ordering::Relaxed) {
+        if !provider.is_ready()
+            || self.dict_typed.trim().is_empty()
+            || AI_BUSY.swap(true, Ordering::Relaxed)
+        {
             return;
         }
         AI_CORRECTING.store(true, Ordering::Relaxed);
@@ -811,7 +956,8 @@ impl App {
         let custom = self.cfg.correction_custom.clone();
         let hwnd = self.hwnd.0 as isize;
         std::thread::spawn(move || {
-            *AI_RESULT.lock().unwrap() = Some(provider.correct(&text, mode, &custom, ai_streamer(hwnd, false)));
+            *AI_RESULT.lock().unwrap() =
+                Some(provider.correct(&text, mode, &custom, ai_streamer(hwnd, false)));
             unsafe {
                 let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_AI_DONE, WPARAM(0), LPARAM(0));
             }
@@ -821,7 +967,9 @@ impl App {
     /// Ersetzt im anderen Programm den diktierten Text durch die korrigierte Fassung, aber nur,
     /// wenn das Programm noch vorn ist; sonst bleibt der Text unangetastet.
     fn replace_in_program(&mut self, corrected: &str) {
-        let DictTarget::Program(target) = self.dict_target else { return };
+        let DictTarget::Program(target) = self.dict_target else {
+            return;
+        };
         if typing::foreground().0 as isize != target || !self.dict_waiting.is_empty() {
             tray::balloon(self.hwnd, APP_NAME_TEXT, t("dictbar.not_replaced"));
             return;
@@ -838,8 +986,14 @@ impl App {
 
     /// Ein Diktat aus „Letzte Diktate“ in die Zwischenablage legen.
     fn copy_history(&mut self, index: usize) {
-        let Some(text) = history::get(index) else { return };
-        let message = if selection::set_clipboard_text(&text) { t("history.copied") } else { t("history.copy_failed") };
+        let Some(text) = history::get(index) else {
+            return;
+        };
+        let message = if selection::set_clipboard_text(&text) {
+            t("history.copied")
+        } else {
+            t("history.copy_failed")
+        };
         tray::balloon(self.hwnd, APP_NAME_TEXT, message);
     }
 
@@ -890,7 +1044,8 @@ impl App {
         window::set_result_label("assist.corrected");
         window::set_result_live("");
         std::thread::spawn(move || {
-            *AI_RESULT.lock().unwrap() = Some(provider.correct(&text, mode, &custom, ai_streamer(hwnd, true)));
+            *AI_RESULT.lock().unwrap() =
+                Some(provider.correct(&text, mode, &custom, ai_streamer(hwnd, true)));
             unsafe {
                 let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_AI_DONE, WPARAM(0), LPARAM(0));
             }
@@ -940,13 +1095,27 @@ impl App {
         let hwnd = self.hwnd.0 as isize;
         window::set_ai_busy(true);
         window::set_title(Some(t("app.ai_working")));
-        window::set_result_label(if mode == ai::Summary::Minutes { "assist.minutes" } else { "assist.result" });
+        window::set_result_label(if mode == ai::Summary::Minutes {
+            "assist.minutes"
+        } else {
+            "assist.result"
+        });
         window::set_result_live("");
         std::thread::spawn(move || {
             let post = |msg: u32, wparam: usize, lparam: isize| unsafe {
-                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(wparam), LPARAM(lparam));
+                let _ = PostMessageW(
+                    Some(HWND(hwnd as *mut _)),
+                    msg,
+                    WPARAM(wparam),
+                    LPARAM(lparam),
+                );
             };
-            let result = provider.summarize(&text, mode, |step, steps| post(WM_AI_PROGRESS, step, steps as isize), ai_streamer(hwnd, true));
+            let result = provider.summarize(
+                &text,
+                mode,
+                |step, steps| post(WM_AI_PROGRESS, step, steps as isize),
+                ai_streamer(hwnd, true),
+            );
             *AI_RESULT.lock().unwrap() = Some(result);
             post(WM_AI_DONE, 0, 0);
         });
@@ -1047,14 +1216,28 @@ impl App {
     /// Gerade gesprochener Satz und Zahl der Sätze im vorgelesenen Bereich.
     fn sentence_progress(&self) -> Option<(usize, usize)> {
         let follow = self.follow?;
-        let total = self.player_sentences.iter().filter(|s| **s < follow.end).count().max(1);
-        let current = self.player_sentences.iter().filter(|s| **s <= follow.pos).count().clamp(1, total);
+        let total = self
+            .player_sentences
+            .iter()
+            .filter(|s| **s < follow.end)
+            .count()
+            .max(1);
+        let current = self
+            .player_sentences
+            .iter()
+            .filter(|s| **s <= follow.pos)
+            .count()
+            .clamp(1, total);
         Some((current, total))
     }
 
     /// „Satz 3 von 9“ und der Balken im Fenster.
     fn update_progress(&self) {
-        window::set_progress(if self.state == State::Idle { None } else { self.sentence_progress() });
+        window::set_progress(if self.state == State::Idle {
+            None
+        } else {
+            self.sentence_progress()
+        });
     }
 
     /// Zeigt den Mini-Player mit dem aktuellen Stand oder blendet ihn aus.
@@ -1068,11 +1251,20 @@ impl App {
             self.update_pill();
             return;
         }
-        let voice = self.current_voice().map_or(String::new(), |i| short_voice_name(&self.tts.voices()[i].name));
-        let progress = self.sentence_progress().map_or(String::new(), |(current, total)| {
-            t("player.sentence").replacen("{}", &current.to_string(), 1).replacen("{}", &total.to_string(), 1)
+        let voice = self.current_voice().map_or(String::new(), |i| {
+            short_voice_name(&self.tts.voices()[i].name)
         });
-        let rates = RATES.iter().map(|(rate, key)| format!("{}  {}", speed_label(*rate), t(key))).collect();
+        let progress = self
+            .sentence_progress()
+            .map_or(String::new(), |(current, total)| {
+                t("player.sentence")
+                    .replacen("{}", &current.to_string(), 1)
+                    .replacen("{}", &total.to_string(), 1)
+            });
+        let rates = RATES
+            .iter()
+            .map(|(rate, key)| format!("{}  {}", speed_label(*rate), t(key)))
+            .collect();
         let info = player::Info {
             voice,
             progress,
@@ -1099,19 +1291,32 @@ impl App {
         let mut groups: BTreeMap<(bool, &str), Vec<usize>> = BTreeMap::new();
         for (i, voice) in self.tts.voices().iter().enumerate() {
             let foreign = primary(voice.lang_id) != ui_language;
-            groups.entry((foreign, voice.language.as_str())).or_default().push(i);
+            groups
+                .entry((foreign, voice.language.as_str()))
+                .or_default()
+                .push(i);
         }
-        groups.into_iter().map(|((_, language), indices)| (language, indices)).collect()
+        groups
+            .into_iter()
+            .map(|((_, language), indices)| (language, indices))
+            .collect()
     }
 
     /// Alle Stimmen, nach Sprache sortiert: Index und Name.
     fn voice_items(&self) -> Vec<(usize, String)> {
         let voices = self.tts.voices();
-        self.voice_groups().into_iter().flat_map(|(_, indices)| indices).map(|i| (i, voices[i].name.clone())).collect()
+        self.voice_groups()
+            .into_iter()
+            .flat_map(|(_, indices)| indices)
+            .map(|i| (i, voices[i].name.clone()))
+            .collect()
     }
 
     fn rate_index(&self) -> usize {
-        RATES.iter().position(|(rate, _)| *rate == self.cfg.rate).unwrap_or(0)
+        RATES
+            .iter()
+            .position(|(rate, _)| *rate == self.cfg.rate)
+            .unwrap_or(0)
     }
 
     fn fill_window(&self) {
@@ -1122,7 +1327,9 @@ impl App {
 
     /// Gleicht das Fenster mit den Einstellungen ab (z. B. nach Änderung über das Menü).
     fn sync_window(&self) {
-        let voice = self.current_voice().map_or(String::new(), |i| short_voice_name(&self.tts.voices()[i].name));
+        let voice = self.current_voice().map_or(String::new(), |i| {
+            short_voice_name(&self.tts.voices()[i].name)
+        });
         window::set_voice(&voice);
         window::set_speed(&speed_label(self.cfg.rate));
         window::set_playback(self.state != State::Idle, self.state == State::Paused);
@@ -1134,12 +1341,23 @@ impl App {
     }
 
     fn select_voice(&mut self, index: usize) {
-        if let Some((id, lang)) = self.tts.voices().get(index).map(|v| (v.id.clone(), v.lang_id & 0x3ff)) {
+        if let Some((id, lang)) = self
+            .tts
+            .voices()
+            .get(index)
+            .map(|v| (v.id.clone(), v.lang_id & 0x3ff))
+        {
             if self.tts.set_voice(&id) {
                 self.temp_voice = None;
                 // Merken, welche Stimme für diese Sprache gewünscht ist.
                 if lang != 0 {
-                    let mut entries: Vec<String> = self.cfg.language_voices.split('|').filter(|e| !e.is_empty() && !e.starts_with(&format!("{lang}="))).map(str::to_string).collect();
+                    let mut entries: Vec<String> = self
+                        .cfg
+                        .language_voices
+                        .split('|')
+                        .filter(|e| !e.is_empty() && !e.starts_with(&format!("{lang}=")))
+                        .map(str::to_string)
+                        .collect();
                     entries.push(format!("{lang}={id}"));
                     self.cfg.language_voices = entries.join("|");
                 }
@@ -1204,7 +1422,9 @@ impl App {
     fn speak_pane(&mut self, pane: window::Pane) {
         // Zuerst die eigene Wortmarkierung zurücknehmen, sonst gälte sie als Auswahl.
         self.end_follow();
-        let Some(source) = window::source_of(pane) else { return };
+        let Some(source) = window::source_of(pane) else {
+            return;
+        };
         let (start, end) = source.selection;
         let len = source.content.len() as u32;
         if start == end && start > 0 && start < len {
@@ -1234,7 +1454,14 @@ impl App {
     }
 
     /// Liest einen Bereich des Textfelds vor (Weiterlesen, Navigation).
-    fn speak_range(&mut self, pane: window::Pane, content: &[u16], start: u32, end: u32, restore: (u32, u32)) {
+    fn speak_range(
+        &mut self,
+        pane: window::Pane,
+        content: &[u16],
+        start: u32,
+        end: u32,
+        restore: (u32, u32),
+    ) {
         let end = end.min(content.len() as u32);
         if start >= end {
             return;
@@ -1247,7 +1474,9 @@ impl App {
     /// nur die Schreibmarke (F5 liest dann ab dort).
     fn navigate(&mut self, forward: bool) {
         let pane = self.follow.map_or_else(window::focused_pane, |f| f.pane);
-        let Some(source) = window::source_of(pane) else { return };
+        let Some(source) = window::source_of(pane) else {
+            return;
+        };
         let starts = textprep::sentence_starts(&source.content);
         match self.follow {
             Some(follow) => match textprep::neighbor(&starts, follow.pos, forward) {
@@ -1269,7 +1498,9 @@ impl App {
 
     /// Merkt sich Text und Leseposition des Fensters, damit es später dort weitergeht.
     fn save_session(&mut self) {
-        let Some(path) = config::session_path() else { return };
+        let Some(path) = config::session_path() else {
+            return;
+        };
         if config::is_read_only() {
             return;
         }
@@ -1277,8 +1508,13 @@ impl App {
             let _ = std::fs::remove_file(path);
             return;
         }
-        let Some(source) = window::source() else { return };
-        let pos = self.follow.filter(|f| f.pane == window::Pane::Text).map_or(source.selection.0, |f| f.pos);
+        let Some(source) = window::source() else {
+            return;
+        };
+        let pos = self
+            .follow
+            .filter(|f| f.pane == window::Pane::Text)
+            .map_or(source.selection.0, |f| f.pos);
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -1298,7 +1534,11 @@ impl App {
             ("{ocr}", &self.cfg.hotkey_ocr),
             ("{mouse}", &self.cfg.mouse_menu),
         ] {
-            let shown = if value.trim().is_empty() { t("help.off").to_string() } else { i18n::hotkey(value) };
+            let shown = if value.trim().is_empty() {
+                t("help.off").to_string()
+            } else {
+                i18n::hotkey(value)
+            };
             text = text.replace(name, &shown);
         }
         to_crlf(&text)
@@ -1328,7 +1568,10 @@ impl App {
         if !self.cfg.remember_text || config::is_read_only() {
             return;
         }
-        let Some(text) = config::session_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
+        let Some(text) = config::session_path().and_then(|p| std::fs::read_to_string(p).ok())
+        else {
+            return;
+        };
         if text.is_empty() {
             return;
         }
@@ -1350,7 +1593,11 @@ impl App {
         if main.lang_id & 0x3ff == lang {
             return None;
         }
-        let remembered = self.cfg.language_voices.split('|').find_map(|e| e.strip_prefix(&format!("{lang}=")));
+        let remembered = self
+            .cfg
+            .language_voices
+            .split('|')
+            .find_map(|e| e.strip_prefix(&format!("{lang}=")));
         if let Some(id) = remembered.filter(|id| voices.iter().any(|v| v.id == *id)) {
             return Some(id.to_string());
         }
@@ -1398,10 +1645,19 @@ impl App {
     fn on_word(&mut self, start: u32, len: u32) {
         let mut sentence_changed = false;
         if let Some(follow) = &mut self.follow {
-            let before = self.player_sentences.iter().filter(|s| **s <= follow.pos).count();
+            let before = self
+                .player_sentences
+                .iter()
+                .filter(|s| **s <= follow.pos)
+                .count();
             follow.pos = follow.base + start;
             window::mark_in(follow.pane, follow.pos, follow.pos + len);
-            sentence_changed = before != self.player_sentences.iter().filter(|s| **s <= follow.pos).count();
+            sentence_changed = before
+                != self
+                    .player_sentences
+                    .iter()
+                    .filter(|s| **s <= follow.pos)
+                    .count();
         }
         if sentence_changed {
             self.update_progress();
@@ -1462,7 +1718,9 @@ impl App {
         self.retry = None;
         self.tts.stop();
         if let Some(follow) = self.follow.take() {
-            let starts = window::source_of(follow.pane).map(|s| textprep::sentence_starts(&s.content)).unwrap_or_default();
+            let starts = window::source_of(follow.pane)
+                .map(|s| textprep::sentence_starts(&s.content))
+                .unwrap_or_default();
             let at = textprep::sentence_at(&starts, follow.pos).unwrap_or(follow.pos);
             window::mark_in(follow.pane, at, at);
         }
@@ -1485,20 +1743,56 @@ impl App {
             item(menu, CMD_OPEN, t("app.open_vorleser"), true, false);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             if let Some(found) = selection {
-                item(menu, CMD_READ_SELECTION, t("app.read_selected_text"), found, false);
+                item(
+                    menu,
+                    CMD_READ_SELECTION,
+                    t("app.read_selected_text"),
+                    found,
+                    false,
+                );
             }
-            item(menu, CMD_READ_CLIPBOARD, t("app.read_clipboard"), true, false);
-            let ocr = format!("{}\t{}", t("app.read_screen"), i18n::hotkey(&self.cfg.hotkey_ocr));
+            item(
+                menu,
+                CMD_READ_CLIPBOARD,
+                t("app.read_clipboard"),
+                true,
+                false,
+            );
+            let ocr = format!(
+                "{}\t{}",
+                t("app.read_screen"),
+                i18n::hotkey(&self.cfg.hotkey_ocr)
+            );
             item(menu, CMD_SCREEN_OCR, &ocr, true, false);
-            let pause = if self.state == State::Paused { t("app.resume") } else { t("app.pause") };
-            item(menu, CMD_PAUSE, &format!("{pause}\t{}", i18n::hotkey(&self.cfg.hotkey_pause)), active, false);
+            let pause = if self.state == State::Paused {
+                t("app.resume")
+            } else {
+                t("app.pause")
+            };
+            item(
+                menu,
+                CMD_PAUSE,
+                &format!("{pause}\t{}", i18n::hotkey(&self.cfg.hotkey_pause)),
+                active,
+                false,
+            );
             item(menu, CMD_STOP, t("app.stop"), active, false);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
 
             let voices = self.build_voice_menu(0);
-            let _ = AppendMenuW(menu, MF_POPUP, voices.0 as usize, &HSTRING::from(t("app.voice")));
+            let _ = AppendMenuW(
+                menu,
+                MF_POPUP,
+                voices.0 as usize,
+                &HSTRING::from(t("app.voice")),
+            );
             let rates = self.build_rate_menu(0);
-            let _ = AppendMenuW(menu, MF_POPUP, rates.0 as usize, &HSTRING::from(t("app.speed")));
+            let _ = AppendMenuW(
+                menu,
+                MF_POPUP,
+                rates.0 as usize,
+                &HSTRING::from(t("app.speed")),
+            );
             if self.cfg.assistant {
                 append_history_menu(menu, 0);
             }
@@ -1543,9 +1837,21 @@ impl App {
             let file = CreatePopupMenu().unwrap_or_default();
             item(file, base + CMD_OPEN_FILE, t("menu.open"), true, false);
             let saving = PENDING_WAV.with(|cell| cell.borrow().is_some());
-            item(file, base + CMD_SAVE_WAV, t("menu.save_wav"), !saving, false);
+            item(
+                file,
+                base + CMD_SAVE_WAV,
+                t("menu.save_wav"),
+                !saving,
+                false,
+            );
             separator(file);
-            item(file, base + CMD_CLOSE_WINDOW, t("menu.close_window"), true, false);
+            item(
+                file,
+                base + CMD_CLOSE_WINDOW,
+                t("menu.close_window"),
+                true,
+                false,
+            );
             item(file, base + CMD_QUIT, t("menu.exit"), true, false);
             popup(t("menu.file"), file);
 
@@ -1555,31 +1861,85 @@ impl App {
             item(edit, base + CMD_CUT, t("menu.cut"), true, false);
             item(edit, base + CMD_COPY, t("menu.copy"), true, false);
             item(edit, base + CMD_PASTE, t("menu.paste"), true, false);
-            item(edit, base + CMD_SELECT_ALL, t("menu.select_all"), true, false);
+            item(
+                edit,
+                base + CMD_SELECT_ALL,
+                t("menu.select_all"),
+                true,
+                false,
+            );
             separator(edit);
             item(edit, base + CMD_CLEAN, t("menu.clean"), true, false);
             item(edit, base + CMD_CLEAR, t("menu.clear"), true, false);
             popup(t("menu.edit"), edit);
 
             let playback = CreatePopupMenu().unwrap_or_default();
-            item(playback, base + CMD_READ_WINDOW, t("menu.read"), true, false);
-            let pause = if self.state == State::Paused { t("menu.resume") } else { t("menu.pause") };
+            item(
+                playback,
+                base + CMD_READ_WINDOW,
+                t("menu.read"),
+                true,
+                false,
+            );
+            let pause = if self.state == State::Paused {
+                t("menu.resume")
+            } else {
+                t("menu.pause")
+            };
             item(playback, base + CMD_PAUSE, pause, active, false);
             item(playback, base + CMD_STOP, t("menu.stop"), active, false);
             separator(playback);
-            item(playback, base + CMD_PREV, t("menu.prev_sentence"), true, false);
-            item(playback, base + CMD_NEXT, t("menu.next_sentence"), true, false);
+            item(
+                playback,
+                base + CMD_PREV,
+                t("menu.prev_sentence"),
+                true,
+                false,
+            );
+            item(
+                playback,
+                base + CMD_NEXT,
+                t("menu.next_sentence"),
+                true,
+                false,
+            );
             separator(playback);
-            item(playback, base + CMD_READ_CLIPBOARD, t("menu.read_clipboard"), true, false);
-            let ocr = format!("{}\t{}", t("menu.read_screen"), i18n::hotkey(&self.cfg.hotkey_ocr));
+            item(
+                playback,
+                base + CMD_READ_CLIPBOARD,
+                t("menu.read_clipboard"),
+                true,
+                false,
+            );
+            let ocr = format!(
+                "{}\t{}",
+                t("menu.read_screen"),
+                i18n::hotkey(&self.cfg.hotkey_ocr)
+            );
             item(playback, base + CMD_SCREEN_OCR, &ocr, true, false);
             separator(playback);
             let voice = self.build_voice_menu(base);
             separator(voice);
-            item(voice, base + CMD_AI_VOICES, t("menu.ai_voices"), true, false);
-            let _ = AppendMenuW(playback, MF_POPUP, voice.0 as usize, &HSTRING::from(t("menu.voice")));
+            item(
+                voice,
+                base + CMD_AI_VOICES,
+                t("menu.ai_voices"),
+                true,
+                false,
+            );
+            let _ = AppendMenuW(
+                playback,
+                MF_POPUP,
+                voice.0 as usize,
+                &HSTRING::from(t("menu.voice")),
+            );
             let rates = self.build_rate_menu(base);
-            let _ = AppendMenuW(playback, MF_POPUP, rates.0 as usize, &HSTRING::from(t("menu.speed")));
+            let _ = AppendMenuW(
+                playback,
+                MF_POPUP,
+                rates.0 as usize,
+                &HSTRING::from(t("menu.speed")),
+            );
             popup(t("menu.playback"), playback);
 
             // Nur Befehle; Mikrofon, Füllwörter und die KI selbst stehen in den Einstellungen.
@@ -1589,8 +1949,24 @@ impl App {
                 // Ohne eingerichtete KI bleiben deren Befehle grau; Diktieren geht immer.
                 let ready = self.provider().is_ready();
                 let dictating = self.dictation.is_some();
-                item(assistant, base + CMD_DICTATE, if dictating { t("menu.dictate_stop") } else { t("menu.dictate") }, true, dictating);
-                item(assistant, base + CMD_CORRECT, t("menu.correct"), ready && !busy, false);
+                item(
+                    assistant,
+                    base + CMD_DICTATE,
+                    if dictating {
+                        t("menu.dictate_stop")
+                    } else {
+                        t("menu.dictate")
+                    },
+                    true,
+                    dictating,
+                );
+                item(
+                    assistant,
+                    base + CMD_CORRECT,
+                    t("menu.correct"),
+                    ready && !busy,
+                    false,
+                );
                 let corrections = CreatePopupMenu().unwrap_or_default();
                 let current = ai::Correction::from_code(&self.cfg.correction_mode);
                 for (i, mode) in ai::Correction::ALL.iter().enumerate() {
@@ -1600,10 +1976,21 @@ impl App {
                         let _ = CheckMenuRadioItem(corrections, id, id, id, MF_BYCOMMAND.0);
                     }
                 }
-                let _ = AppendMenuW(assistant, MF_POPUP, corrections.0 as usize, &HSTRING::from(t("menu.correction_mode")));
+                let _ = AppendMenuW(
+                    assistant,
+                    MF_POPUP,
+                    corrections.0 as usize,
+                    &HSTRING::from(t("menu.correction_mode")),
+                );
                 append_history_menu(assistant, base);
                 separator(assistant);
-                item(assistant, base + CMD_SUMMARIZE, t("menu.summarize"), ready && !busy, false);
+                item(
+                    assistant,
+                    base + CMD_SUMMARIZE,
+                    t("menu.summarize"),
+                    ready && !busy,
+                    false,
+                );
                 let modes = CreatePopupMenu().unwrap_or_default();
                 let current = ai::Summary::from_code(&self.cfg.summary_mode);
                 for (i, mode) in ai::Summary::ALL.iter().enumerate() {
@@ -1613,29 +2000,77 @@ impl App {
                         let _ = CheckMenuRadioItem(modes, id, id, id, MF_BYCOMMAND.0);
                     }
                 }
-                let _ = AppendMenuW(assistant, MF_POPUP, modes.0 as usize, &HSTRING::from(t("menu.summary_mode")));
-                item(assistant, base + CMD_READ_RESULT, t("menu.read_result"), ready, false);
+                let _ = AppendMenuW(
+                    assistant,
+                    MF_POPUP,
+                    modes.0 as usize,
+                    &HSTRING::from(t("menu.summary_mode")),
+                );
+                item(
+                    assistant,
+                    base + CMD_READ_RESULT,
+                    t("menu.read_result"),
+                    ready,
+                    false,
+                );
                 separator(assistant);
                 let transcribing = TRANSCRIBING.load(Ordering::Relaxed);
-                item(assistant, base + CMD_TRANSCRIBE, if transcribing { t("menu.transcribe_cancel") } else { t("menu.transcribe") }, true, false);
+                item(
+                    assistant,
+                    base + CMD_TRANSCRIBE,
+                    if transcribing {
+                        t("menu.transcribe_cancel")
+                    } else {
+                        t("menu.transcribe")
+                    },
+                    true,
+                    false,
+                );
                 separator(assistant);
-                item(assistant, base + CMD_AI_SETTINGS, t("menu.ai_settings"), true, false);
+                item(
+                    assistant,
+                    base + CMD_AI_SETTINGS,
+                    t("menu.ai_settings"),
+                    true,
+                    false,
+                );
                 popup(t("menu.assistant"), assistant);
             }
 
             let tools = CreatePopupMenu().unwrap_or_default();
-            item(tools, base + CMD_TOPMOST, t("menu.topmost"), true, self.cfg.always_on_top);
+            item(
+                tools,
+                base + CMD_TOPMOST,
+                t("menu.topmost"),
+                true,
+                self.cfg.always_on_top,
+            );
             let languages = CreatePopupMenu().unwrap_or_default();
-            item(languages, base + CMD_LANGUAGE, t("menu.language_auto"), true, false);
+            item(
+                languages,
+                base + CMD_LANGUAGE,
+                t("menu.language_auto"),
+                true,
+                false,
+            );
             separator(languages);
             let available = i18n::languages();
             for (i, (_, name)) in available.iter().enumerate() {
-                item(languages, base + CMD_LANGUAGE + 1 + i as u32, name, true, false);
+                item(
+                    languages,
+                    base + CMD_LANGUAGE + 1 + i as u32,
+                    name,
+                    true,
+                    false,
+                );
             }
             let chosen = if self.cfg.language == i18n::AUTO {
                 Some(0)
             } else {
-                available.iter().position(|(code, _)| *code == self.cfg.language).map(|i| i + 1)
+                available
+                    .iter()
+                    .position(|(code, _)| *code == self.cfg.language)
+                    .map(|i| i + 1)
             };
             if let Some(index) = chosen {
                 let id = base + CMD_LANGUAGE + index as u32;
@@ -1644,18 +2079,40 @@ impl App {
             // "Sprache / Language" bleibt zweisprachig und im Menü, damit man auch aus einer
             // fremden Sprache zurückfindet.
             let own = t("menu.language");
-            let title = if own.replace('&', "") == "Language" { own.to_string() } else { format!("{own} / Language") };
+            let title = if own.replace('&', "") == "Language" {
+                own.to_string()
+            } else {
+                format!("{own} / Language")
+            };
             let _ = AppendMenuW(tools, MF_POPUP, languages.0 as usize, &HSTRING::from(title));
             separator(tools);
             item(tools, base + CMD_SETTINGS, t("menu.settings"), true, false);
             popup(t("menu.tools"), tools);
 
             let help = CreatePopupMenu().unwrap_or_default();
-            item(help, base + CMD_GUIDE_SHOW, t("menu.guide_show"), true, false);
-            item(help, base + CMD_GUIDE_READ, t("menu.guide_read"), true, false);
+            item(
+                help,
+                base + CMD_GUIDE_SHOW,
+                t("menu.guide_show"),
+                true,
+                false,
+            );
+            item(
+                help,
+                base + CMD_GUIDE_READ,
+                t("menu.guide_read"),
+                true,
+                false,
+            );
             separator(help);
             item(help, base + CMD_MANUAL, t("menu.manual"), true, false);
-            item(help, base + CMD_CHECK_UPDATE, t("menu.check_update"), true, false);
+            item(
+                help,
+                base + CMD_CHECK_UPDATE,
+                t("menu.check_update"),
+                true,
+                false,
+            );
             item(help, base + CMD_REPORT, t("menu.report"), true, false);
             separator(help);
             item(help, base + CMD_ABOUT, t("menu.about"), true, false);
@@ -1674,21 +2131,35 @@ impl App {
             let menu = CreatePopupMenu().unwrap_or_default();
             let flat = groups.len() == 1;
             for (language, indices) in &groups {
-                let target = if flat { menu } else { CreatePopupMenu().unwrap_or_default() };
+                let target = if flat {
+                    menu
+                } else {
+                    CreatePopupMenu().unwrap_or_default()
+                };
                 let mut holds_current = false;
                 for &i in indices {
                     let voice = &voices[i];
                     let id = base + CMD_VOICE + i as u32;
                     // Der Zusatz " - German (Germany)" wiederholt nur den Namen der Gruppe.
                     let name = voice.name.split(" - ").next().unwrap_or(&voice.name);
-                    item(target, id, if flat { &voice.name } else { name }, true, false);
+                    item(
+                        target,
+                        id,
+                        if flat { &voice.name } else { name },
+                        true,
+                        false,
+                    );
                     if current == Some(i) {
                         let _ = CheckMenuRadioItem(target, id, id, id, MF_BYCOMMAND.0);
                         holds_current = true;
                     }
                 }
                 if !flat {
-                    let flags = if holds_current { MF_POPUP | MF_CHECKED } else { MF_POPUP };
+                    let flags = if holds_current {
+                        MF_POPUP | MF_CHECKED
+                    } else {
+                        MF_POPUP
+                    };
                     let _ = AppendMenuW(menu, flags, target.0 as usize, &HSTRING::from(*language));
                 }
             }
@@ -1699,9 +2170,10 @@ impl App {
     fn command(&mut self, cmd: u32, selection: Option<String>) {
         match cmd {
             CMD_READ_SELECTION => self.speak(selection, t("app.no_text_selected")),
-            CMD_READ_CLIPBOARD => {
-                self.speak(selection::clipboard_text(), t("app.clipboard_contains_no_text"))
-            }
+            CMD_READ_CLIPBOARD => self.speak(
+                selection::clipboard_text(),
+                t("app.clipboard_contains_no_text"),
+            ),
             CMD_PAUSE => self.toggle_pause(),
             CMD_STOP => self.stop(),
             CMD_OPEN => window::show(),
@@ -1739,7 +2211,11 @@ impl App {
             }
             _ if cmd >= CMD_LANGUAGE => {
                 let index = (cmd - CMD_LANGUAGE) as usize;
-                let code = if index == 0 { Some(i18n::AUTO) } else { i18n::languages().get(index - 1).map(|(code, _)| *code) };
+                let code = if index == 0 {
+                    Some(i18n::AUTO)
+                } else {
+                    i18n::languages().get(index - 1).map(|(code, _)| *code)
+                };
                 if let Some(code) = code {
                     self.set_language(code);
                 }
@@ -1760,13 +2236,30 @@ unsafe fn append_history_menu(menu: HMENU, base: u32) {
         item(sub, 0, t("history.empty"), false, false);
     }
     for (i, entry) in entries.iter().enumerate() {
-        item(sub, base + CMD_HISTORY + i as u32, &history::label(entry), true, false);
+        item(
+            sub,
+            base + CMD_HISTORY + i as u32,
+            &history::label(entry),
+            true,
+            false,
+        );
     }
     if !entries.is_empty() {
         let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
-        item(sub, base + CMD_HISTORY_CLEAR, t("history.clear"), true, false);
+        item(
+            sub,
+            base + CMD_HISTORY_CLEAR,
+            t("history.clear"),
+            true,
+            false,
+        );
     }
-    let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, &HSTRING::from(t("history.menu")));
+    let _ = AppendMenuW(
+        menu,
+        MF_POPUP,
+        sub.0 as usize,
+        &HSTRING::from(t("history.menu")),
+    );
 }
 
 unsafe fn item(menu: HMENU, id: u32, text: &str, enabled: bool, checked: bool) {
@@ -1777,13 +2270,25 @@ unsafe fn item(menu: HMENU, id: u32, text: &str, enabled: bool, checked: bool) {
     if checked {
         flags |= MF_CHECKED;
     }
-    let _ = AppendMenuW(menu, flags as MENU_ITEM_FLAGS, id as usize, &HSTRING::from(text));
+    let _ = AppendMenuW(
+        menu,
+        flags as MENU_ITEM_FLAGS,
+        id as usize,
+        &HSTRING::from(text),
+    );
 }
 
 fn autostart_enabled() -> bool {
     unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE, RRF_RT_REG_SZ, None, None, None)
-            == ERROR_SUCCESS
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            RUN_VALUE,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        ) == ERROR_SUCCESS
     }
 }
 
@@ -1805,7 +2310,10 @@ fn autostart_command() -> Option<String> {
             return None;
         }
     }
-    let len = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+    let len = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
     Some(String::from_utf16_lossy(&buffer[..len]))
 }
 
@@ -1815,7 +2323,9 @@ fn set_autostart(enable: bool) {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE);
             return;
         }
-        let Ok(exe) = std::env::current_exe() else { return };
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
         let value = HSTRING::from(format!("\"{}\" {ARG_TRAY}", exe.display()));
         let bytes = (value.len() as u32 + 1) * 2;
         let _ = RegSetKeyValueW(
@@ -1880,7 +2390,11 @@ fn run(cmd: u32, selection: Option<String>) {
             with_app(App::stop);
             window::edit(window::Edit::Clear);
         }
-        CMD_MANUAL => open_url(if i18n::current() == "de" { MANUAL_URL } else { MANUAL_URL_EN }),
+        CMD_MANUAL => open_url(if i18n::current() == "de" {
+            MANUAL_URL
+        } else {
+            MANUAL_URL_EN
+        }),
         CMD_REPORT => open_url(REPORT_URL),
         CMD_CHECK_UPDATE => check_update_now(),
         CMD_SCREEN_OCR => screen_ocr(),
@@ -1892,7 +2406,9 @@ fn run(cmd: u32, selection: Option<String>) {
                 transcribe(path);
             }
         }
-        CMD_SUMMARIZE | CMD_CORRECT if AI_BUSY.load(Ordering::Relaxed) => AI_CANCEL.store(true, Ordering::Relaxed),
+        CMD_SUMMARIZE | CMD_CORRECT if AI_BUSY.load(Ordering::Relaxed) => {
+            AI_CANCEL.store(true, Ordering::Relaxed)
+        }
         CMD_SUMMARIZE => {
             if with_app(App::summarize) == Some(false) {
                 open_ai_setup();
@@ -1916,7 +2432,9 @@ fn run(cmd: u32, selection: Option<String>) {
 
 /// Fragt GitHub sofort nach einer neueren Version; das Ergebnis kommt als `WM_UPDATE_MANUAL`.
 fn check_update_now() {
-    let Some(hwnd) = with_app(|app| app.hwnd.0 as isize) else { return };
+    let Some(hwnd) = with_app(|app| app.hwnd.0 as isize) else {
+        return;
+    };
     std::thread::spawn(move || {
         let code = match update::check_now() {
             None => 0,
@@ -1924,7 +2442,12 @@ fn check_update_now() {
             Some(Some(_)) => 2,
         };
         unsafe {
-            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_UPDATE_MANUAL, WPARAM(code), LPARAM(0));
+            let _ = PostMessageW(
+                Some(HWND(hwnd as *mut _)),
+                WM_UPDATE_MANUAL,
+                WPARAM(code),
+                LPARAM(0),
+            );
         }
     });
 }
@@ -1941,11 +2464,17 @@ fn on_manual_update(code: usize) {
                 with_app(|app| app.refresh_menu_bar());
             }
             (1, _) => {
-                let text = HSTRING::from(t("app.up_to_date").replace("{}", env!("CARGO_PKG_VERSION")));
+                let text =
+                    HSTRING::from(t("app.up_to_date").replace("{}", env!("CARGO_PKG_VERSION")));
                 MessageBoxW(owner, &text, APP_NAME, MB_ICONINFORMATION);
             }
             _ => {
-                MessageBoxW(owner, &HSTRING::from(t("app.update_check_failed")), APP_NAME, MB_ICONWARNING);
+                MessageBoxW(
+                    owner,
+                    &HSTRING::from(t("app.update_check_failed")),
+                    APP_NAME,
+                    MB_ICONWARNING,
+                );
             }
         }
     }
@@ -1959,12 +2488,21 @@ fn screen_ocr() {
 }
 
 fn on_snip(selection: Option<snip::Selection>) {
-    let (Some((bgra, width, height)), Some(hwnd)) = (selection, with_app(|app| app.hwnd.0 as isize)) else { return };
+    let (Some((bgra, width, height)), Some(hwnd)) =
+        (selection, with_app(|app| app.hwnd.0 as isize))
+    else {
+        return;
+    };
     std::thread::spawn(move || {
         ocr::init_thread();
         *RECOGNIZED.lock().unwrap() = Some(ocr::pixels(&bgra, width, height));
         unsafe {
-            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_OCR_DONE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(
+                Some(HWND(hwnd as *mut _)),
+                WM_OCR_DONE,
+                WPARAM(0),
+                LPARAM(0),
+            );
         }
     });
 }
@@ -2000,13 +2538,24 @@ fn load_file(path: String) {
         }
         return;
     }
-    let Some(hwnd) = with_app(|app| app.hwnd.0 as isize) else { return };
-    let edges_ai = path.to_lowercase().ends_with(".pdf").then(page_edges_provider).flatten();
+    let Some(hwnd) = with_app(|app| app.hwnd.0 as isize) else {
+        return;
+    };
+    let edges_ai = path
+        .to_lowercase()
+        .ends_with(".pdf")
+        .then(page_edges_provider)
+        .flatten();
     window::set_title(Some(t("app.loading_title")));
     std::thread::spawn(move || {
         ocr::init_thread();
         let post = |msg: u32, wparam: usize, lparam: isize| unsafe {
-            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(wparam), LPARAM(lparam));
+            let _ = PostMessageW(
+                Some(HWND(hwnd as *mut _)),
+                msg,
+                WPARAM(wparam),
+                LPARAM(lparam),
+            );
         };
         let progress = |page: u32, pages: u32| {
             post(WM_FILE_PROGRESS, page as usize, pages as isize);
@@ -2027,7 +2576,13 @@ fn load_file(path: String) {
             }),
             None => documents::extract(&path, progress),
         }
-        .and_then(|text| if text.trim().is_empty() { Err(t("err.no_text_in_file").to_string()) } else { Ok(text) });
+        .and_then(|text| {
+            if text.trim().is_empty() {
+                Err(t("err.no_text_in_file").to_string())
+            } else {
+                Ok(text)
+            }
+        });
         *LOADED_FILE.lock().unwrap() = Some(result);
         post(WM_FILE_LOADED, 0, 0);
     });
@@ -2036,13 +2591,21 @@ fn load_file(path: String) {
 /// Soll die KI beim Öffnen einer PDF Kopf- und Fußzeilen suchen? Bei einem Cloud-Anbieter nur
 /// nach Rückfrage, weil dabei die Ränder jeder Seite übertragen werden.
 fn page_edges_provider() -> Option<ai::Provider> {
-    let provider = with_app(|app| (app.cfg.assistant && app.cfg.page_edges_ai).then(|| app.provider()))??;
+    let provider =
+        with_app(|app| (app.cfg.assistant && app.cfg.page_edges_ai).then(|| app.provider()))??;
     if !provider.is_ready() {
         return None;
     }
     if provider.kind == ai::Kind::OpenAi {
         let question = HSTRING::from(t("app.page_edges_question").replace("{}", &provider.url));
-        let answer = unsafe { MessageBoxW(window::visible(), &question, APP_NAME, MB_YESNO | MB_ICONQUESTION) };
+        let answer = unsafe {
+            MessageBoxW(
+                window::visible(),
+                &question,
+                APP_NAME,
+                MB_YESNO | MB_ICONQUESTION,
+            )
+        };
         if answer != IDYES {
             return None;
         }
@@ -2061,7 +2624,12 @@ fn on_file_loaded() {
             window::mark(0, 0);
         }
         Some(Err(error)) => unsafe {
-            MessageBoxW(window::visible(), &HSTRING::from(error), APP_NAME, MB_ICONINFORMATION);
+            MessageBoxW(
+                window::visible(),
+                &HSTRING::from(error),
+                APP_NAME,
+                MB_ICONINFORMATION,
+            );
         },
         None => {}
     }
@@ -2070,7 +2638,10 @@ fn on_file_loaded() {
 fn open_file() {
     let mut file = [0u16; 1024];
     // Dateitypen für den Dialog, je Eintrag Name und Muster, getrennt durch Nullzeichen.
-    let all: Vec<String> = documents::EXTENSIONS.iter().map(|e| format!("*.{e}")).collect();
+    let all: Vec<String> = documents::EXTENSIONS
+        .iter()
+        .map(|e| format!("*.{e}"))
+        .collect();
     let all = all.join(";");
     let types = [
         (t("app.all_supported"), all.as_str()),
@@ -2080,9 +2651,15 @@ fn open_file() {
         ("RTF (*.rtf)", "*.rtf"),
         ("E-Book (*.epub)", "*.epub"),
         ("HTML (*.html, *.htm)", "*.html;*.htm;*.xhtml"),
-        (t("app.images"), "*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif"),
+        (
+            t("app.images"),
+            "*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif",
+        ),
         (t("app.text_files"), "*.txt;*.md;*.csv"),
-        (t("app.recordings"), "*.mp3;*.m4a;*.aac;*.wav;*.wma;*.flac;*.ogg;*.opus;*.mp4;*.m4v;*.webm"),
+        (
+            t("app.recordings"),
+            "*.mp3;*.m4a;*.aac;*.wav;*.wma;*.flac;*.ogg;*.opus;*.mp4;*.m4v;*.webm",
+        ),
     ];
     let mut filter = String::new();
     for (name, pattern) in types {
@@ -2100,7 +2677,10 @@ fn open_file() {
         ..Default::default()
     };
     if unsafe { GetOpenFileNameW(&mut dialog) }.as_bool() {
-        let len = file.iter().position(|&unit| unit == 0).unwrap_or(file.len());
+        let len = file
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(file.len());
         load_file(String::from_utf16_lossy(&file[..len]));
     }
 }
@@ -2121,7 +2701,10 @@ fn choose_recording() -> Option<String> {
         ..Default::default()
     };
     unsafe { GetOpenFileNameW(&mut dialog) }.as_bool().then(|| {
-        let len = file.iter().position(|&unit| unit == 0).unwrap_or(file.len());
+        let len = file
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(file.len());
         String::from_utf16_lossy(&file[..len])
     })
 }
@@ -2145,19 +2728,27 @@ fn transcribe(path: String) {
         return;
     }
     TRANSCRIBE_CANCEL.store(false, Ordering::Relaxed);
-    let Some(hwnd) = with_app(|app| app.hwnd.0 as isize) else { return };
+    let Some(hwnd) = with_app(|app| app.hwnd.0 as isize) else {
+        return;
+    };
     with_app(|app| app.refresh_menu_bar());
     window::set_title(Some(&t("audio.reading").replace("{}", "0")));
     let language = i18n::current().to_string();
     std::thread::spawn(move || {
         unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
+            );
         }
         let post = |msg: u32, wparam: usize| unsafe {
             let _ = PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(wparam), LPARAM(0));
         };
         let cancelled = || TRANSCRIBE_CANCEL.load(Ordering::Relaxed);
-        let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = std::path::Path::new(&path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         // Entpacken zählt bis 5 %, das Erkennen den Rest.
         let result = audio::decode(&path, |done, total| {
             if total > 0.0 {
@@ -2167,10 +2758,14 @@ fn transcribe(path: String) {
         })
         .and_then(|samples| {
             let duration = samples.len() as f64 / audio::RATE as f64;
-            let lines = dictation::transcribe_recording(&samples, model, &language, |done, total| {
-                post(WM_TRANSCRIBE_PROGRESS, 5 + (done / total.max(1.0) * 95.0) as usize);
-                !cancelled()
-            })?;
+            let lines =
+                dictation::transcribe_recording(&samples, model, &language, |done, total| {
+                    post(
+                        WM_TRANSCRIBE_PROGRESS,
+                        5 + (done / total.max(1.0) * 95.0) as usize,
+                    );
+                    !cancelled()
+                })?;
             Ok((name, duration, lines))
         });
         *TRANSCRIPT.lock().unwrap() = Some(result);
@@ -2186,11 +2781,20 @@ fn on_transcribe_done() {
         Some(Ok((name, duration, lines))) => {
             if lines.is_empty() {
                 unsafe {
-                    MessageBoxW(window::visible(), &HSTRING::from(t("audio.no_speech")), APP_NAME, MB_ICONINFORMATION);
+                    MessageBoxW(
+                        window::visible(),
+                        &HSTRING::from(t("audio.no_speech")),
+                        APP_NAME,
+                        MB_ICONINFORMATION,
+                    );
                 }
                 return;
             }
-            let header = t("audio.header").replacen("{}", &name, 1).replacen("{}", &audio::timestamp(duration), 1);
+            let header = t("audio.header").replacen("{}", &name, 1).replacen(
+                "{}",
+                &audio::timestamp(duration),
+                1,
+            );
             let mut text = format!("{header}\r\n\r\n");
             for (start, line) in &lines {
                 text.push_str(&format!("[{}] {line}\r\n", audio::timestamp(*start)));
@@ -2208,7 +2812,12 @@ fn on_transcribe_done() {
             });
         }
         Some(Err(error)) if error != t("err.cancelled") => unsafe {
-            MessageBoxW(window::visible(), &HSTRING::from(error), APP_NAME, MB_ICONWARNING);
+            MessageBoxW(
+                window::visible(),
+                &HSTRING::from(error),
+                APP_NAME,
+                MB_ICONWARNING,
+            );
         },
         _ => {}
     }
@@ -2224,7 +2833,9 @@ fn on_ai_voices_changed(new_voice: Option<String>) {
         let before = app.tts.current_voice_id();
         app.tts.reload_voices();
         app.fill_window();
-        if let Some(index) = new_voice.and_then(|id| app.tts.voices().iter().position(|v| v.id == id)) {
+        if let Some(index) =
+            new_voice.and_then(|id| app.tts.voices().iter().position(|v| v.id == id))
+        {
             app.select_voice(index);
         } else if app.tts.current_voice_id() != before {
             // Die eingestellte Stimme wurde entfernt; es gilt wieder die Windows-Stimme.
@@ -2263,15 +2874,22 @@ fn open_ai_settings() {
 /// Der Einrichtungsassistent: eine Frage, ein Knopf. Die ausführlichen KI-Einstellungen sind
 /// von dort aus erreichbar.
 fn open_ai_setup() {
-    let Some(provider) = with_app(|app| app.provider()) else { return };
-    aisetup::open(window::visible(), &provider, |provider| {
-        // Ist das Einstellungsfenster offen, zeigt es den neuen Anbieter gleich mit.
-        settings::set_provider(&provider);
-        with_app(|app| {
-            let custom = app.cfg.correction_custom.clone();
-            app.apply_ai_settings(provider, custom);
-        });
-    }, open_ai_settings);
+    let Some(provider) = with_app(|app| app.provider()) else {
+        return;
+    };
+    aisetup::open(
+        window::visible(),
+        &provider,
+        |provider| {
+            // Ist das Einstellungsfenster offen, zeigt es den neuen Anbieter gleich mit.
+            settings::set_provider(&provider);
+            with_app(|app| {
+                let custom = app.cfg.correction_custom.clone();
+                app.apply_ai_settings(provider, custom);
+            });
+        },
+        open_ai_settings,
+    );
 }
 
 /// Klick in der Diktier-Pille.
@@ -2303,7 +2921,11 @@ fn on_dictbar_action(action: dictbar::Action) {
         }
         dictbar::Action::Poll => {
             if app.flush_dictation() {
-                let state = if app.dictation.is_some() { dictbar::State::Listening } else { dictbar::State::Finished };
+                let state = if app.dictation.is_some() {
+                    dictbar::State::Listening
+                } else {
+                    dictbar::State::Finished
+                };
                 dictbar::set_state(state);
             }
             false
@@ -2317,9 +2939,17 @@ fn on_dictbar_action(action: dictbar::Action) {
 /// Strg+Alt+D: diktiert in das Programm im Vordergrund (oder ins Vorleser-Fenster).
 fn dictate_anywhere() {
     let foreground = typing::foreground();
-    let target = if window::visible() == Some(foreground) { DictTarget::Window } else { DictTarget::Program(foreground.0 as isize) };
+    let target = if window::visible() == Some(foreground) {
+        DictTarget::Window
+    } else {
+        DictTarget::Program(foreground.0 as isize)
+    };
     let needs_setup = with_app(|app| {
-        let target = if app.dictation.is_some() { app.dict_target } else { target };
+        let target = if app.dictation.is_some() {
+            app.dict_target
+        } else {
+            target
+        };
         !app.toggle_dictation_to(target)
     });
     if needs_setup == Some(true) {
@@ -2340,7 +2970,10 @@ fn short_voice_name(name: &str) -> String {
     let name = name.split(" - ").next().unwrap_or(name);
     let name = name.split(" (").next().unwrap_or(name);
     let name = name.strip_prefix("Microsoft ").unwrap_or(name);
-    name.strip_suffix(" Desktop").unwrap_or(name).trim().to_string()
+    name.strip_suffix(" Desktop")
+        .unwrap_or(name)
+        .trim()
+        .to_string()
 }
 
 /// Geschwindigkeit als Faktor, z. B. „1,2×“. Bei SAPI verdreifacht +10 das Tempo ungefähr.
@@ -2350,8 +2983,12 @@ fn speed_label(rate: i32) -> String {
 
 /// Stimme oder Geschwindigkeit unten im Fenster: Menü über der Schaltfläche.
 fn choose_from_bar(id: u32) {
-    use windows::Win32::UI::WindowsAndMessaging::{TrackPopupMenu, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD};
-    let Some(anchor) = window::anchor(id) else { return };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        TrackPopupMenu, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+    };
+    let Some(anchor) = window::anchor(id) else {
+        return;
+    };
     let Some(menu) = with_app(|app| unsafe {
         if id == window::ID_VOICE {
             app.build_voice_menu(0)
@@ -2359,7 +2996,12 @@ fn choose_from_bar(id: u32) {
             let menu = CreatePopupMenu().unwrap_or_default();
             for (i, (rate, key)) in RATES.iter().enumerate() {
                 let label = format!("{}\t{}", speed_label(*rate), t(key));
-                let _ = AppendMenuW(menu, MF_STRING, (CMD_RATE + i as u32) as usize, &HSTRING::from(label));
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    (CMD_RATE + i as u32) as usize,
+                    &HSTRING::from(label),
+                );
             }
             let id = CMD_RATE + app.rate_index() as u32;
             let _ = CheckMenuRadioItem(menu, id, id, id, MF_BYCOMMAND.0);
@@ -2368,7 +3010,9 @@ fn choose_from_bar(id: u32) {
     }) else {
         return;
     };
-    let Some(owner) = window::visible() else { return };
+    let Some(owner) = window::visible() else {
+        return;
+    };
     let cmd = unsafe {
         let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | TPM_LEFTALIGN;
         let chosen = TrackPopupMenu(menu, flags, anchor.left, anchor.top - 4, None, owner, None);
@@ -2455,10 +3099,22 @@ fn correction_label(mode: ai::Correction) -> &'static str {
 }
 
 fn open_settings(page: settings::Page) {
-    let Some((values, items, selected, rate)) = with_app(|app| (app.settings(), app.voice_items(), app.current_voice(), app.rate_index())) else {
+    let Some((values, items, selected, rate)) = with_app(|app| {
+        (
+            app.settings(),
+            app.voice_items(),
+            app.current_voice(),
+            app.rate_index(),
+        )
+    }) else {
         return;
     };
-    let voices = settings::Voices { items, selected, rates: RATES.iter().map(|(_, key)| t(key).to_string()).collect(), rate };
+    let voices = settings::Voices {
+        items,
+        selected,
+        rates: RATES.iter().map(|(_, key)| t(key).to_string()).collect(),
+        rate,
+    };
     let callbacks = settings::Callbacks {
         on_voice: |voice, rate| {
             with_app(|app| {
@@ -2490,7 +3146,12 @@ fn save_audio() {
     let owner = window::visible();
     let Some(text) = window::text() else {
         unsafe {
-            MessageBoxW(owner, &HSTRING::from(t("app.text_field_empty")), APP_NAME, MB_ICONINFORMATION);
+            MessageBoxW(
+                owner,
+                &HSTRING::from(t("app.text_field_empty")),
+                APP_NAME,
+                MB_ICONINFORMATION,
+            );
         }
         return;
     };
@@ -2512,10 +3173,18 @@ fn save_audio() {
     if !unsafe { GetSaveFileNameW(&mut dialog) }.as_bool() {
         return;
     }
-    let len = file.iter().position(|&unit| unit == 0).unwrap_or(file.len());
+    let len = file
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(file.len());
     let path = String::from_utf16_lossy(&file[..len]);
     let Some((hwnd, voice, rate, text)) = with_app(|app| {
-        (app.hwnd.0 as isize, app.tts.current_voice_id(), app.tts.current_rate(), app.prepare(text))
+        (
+            app.hwnd.0 as isize,
+            app.tts.current_voice_id(),
+            app.tts.current_rate(),
+            app.prepare(text),
+        )
     }) else {
         return;
     };
@@ -2537,7 +3206,8 @@ fn save_audio() {
                     .join("cache");
                 let _ = std::fs::create_dir_all(&cache);
                 let wav = cache.join("export.wav");
-                let saved = tts::save_wav(voice.as_deref(), rate, &text, &wav.to_string_lossy()).is_ok()
+                let saved = tts::save_wav(voice.as_deref(), rate, &text, &wav.to_string_lossy())
+                    .is_ok()
                     && mp3::wav_to_mp3(&wav, &path).is_ok();
                 let _ = std::fs::remove_file(&wav);
                 saved
@@ -2546,14 +3216,21 @@ fn save_audio() {
             }
         };
         unsafe {
-            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_WAV_DONE, WPARAM(saved as usize), LPARAM(0));
+            let _ = PostMessageW(
+                Some(HWND(hwnd as *mut _)),
+                WM_WAV_DONE,
+                WPARAM(saved as usize),
+                LPARAM(0),
+            );
         }
     });
 }
 
 fn on_wav_done(saved: bool) {
     window::set_title(None);
-    let path = PENDING_WAV.with(|cell| cell.borrow_mut().take()).unwrap_or_default();
+    let path = PENDING_WAV
+        .with(|cell| cell.borrow_mut().take())
+        .unwrap_or_default();
     with_app(|app| app.refresh_menu_bar());
     let (message, icon) = if saved {
         (format!("{}\n{path}", t("app.saved")), MB_ICONINFORMATION)
@@ -2567,7 +3244,14 @@ fn on_wav_done(saved: bool) {
 
 fn open_url(url: &str) {
     unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(url),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
     }
 }
 
@@ -2577,8 +3261,7 @@ fn on_update_found() {
         app.cfg.save();
     });
     if let (Some(version), Some(hwnd)) = (update::newer_version(), with_app(|app| app.hwnd)) {
-        let text = t("app.version_available_click_here")
-            .replace("{}", &version);
+        let text = t("app.version_available_click_here").replace("{}", &version);
         tray::balloon_tagged(hwnd, t("app.new_version"), &text, BALLOON_UPDATE);
     }
 }
@@ -2589,7 +3272,12 @@ fn show_about() {
     let text = HSTRING::from(format!("Hedgie {}\n{body}", env!("CARGO_PKG_VERSION")));
     let title = HSTRING::from(t("app.about_vorleser_2"));
     unsafe {
-        MessageBoxW(window::visible(), &text, &title, MB_ICONINFORMATION | MB_SETFOREGROUND);
+        MessageBoxW(
+            window::visible(),
+            &text,
+            &title,
+            MB_ICONINFORMATION | MB_SETFOREGROUND,
+        );
     }
 }
 
@@ -2632,13 +3320,17 @@ fn on_window_command(id: u32, code: u32) {
         (window::ID_DICTATE, window::CLICKED) => run(CMD_DICTATE, None),
         (window::ID_CORRECT, window::CLICKED) => run(CMD_CORRECT, None),
         (window::ID_CORRECTION_MODE, window::SELECTED) => {
-            if let Some(mode) = window::selected_correction_mode().and_then(|i| ai::Correction::ALL.get(i)) {
+            if let Some(mode) =
+                window::selected_correction_mode().and_then(|i| ai::Correction::ALL.get(i))
+            {
                 with_app(|app| app.set_correction_mode(*mode));
             }
         }
         (window::ID_READ_RESULT, window::CLICKED) => run(CMD_READ_RESULT, None),
         (window::ID_SUMMARY_MODE, window::SELECTED) => {
-            if let Some(mode) = window::selected_summary_mode().and_then(|i| ai::Summary::ALL.get(i)) {
+            if let Some(mode) =
+                window::selected_summary_mode().and_then(|i| ai::Summary::ALL.get(i))
+            {
                 with_app(|app| app.set_summary_mode(*mode));
             }
         }
@@ -2689,7 +3381,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_COPYDATA => {
             let data = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
             if data.dwData == COPYDATA_OPEN_FILE && !data.lpData.is_null() {
-                let units = unsafe { std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2) };
+                let units = unsafe {
+                    std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2)
+                };
                 load_file(String::from_utf16_lossy(units));
             }
             return LRESULT(1);
@@ -2708,7 +3402,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_UPDATE_MANUAL => on_manual_update(wparam.0),
         WM_FILE_LOADED => on_file_loaded(),
         WM_FILE_PROGRESS => {
-            let title = t("app.loading_page").replacen("{}", &wparam.0.to_string(), 1).replacen("{}", &lparam.0.to_string(), 1);
+            let title = t("app.loading_page")
+                .replacen("{}", &wparam.0.to_string(), 1)
+                .replacen("{}", &lparam.0.to_string(), 1);
             window::set_title(Some(&title));
         }
         WM_OCR_DONE => on_ocr_done(),
@@ -2725,7 +3421,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             with_app(App::on_dict_done);
         }
         WM_TRANSCRIBE_PROGRESS => {
-            window::set_title(Some(&t("audio.progress").replace("{}", &wparam.0.min(100).to_string())));
+            window::set_title(Some(
+                &t("audio.progress").replace("{}", &wparam.0.min(100).to_string()),
+            ));
         }
         WM_TRANSCRIBE_DONE => on_transcribe_done(),
         WM_AI_DELTA if wparam.0 == 1 => {
@@ -2738,7 +3436,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_AI_DELTA => {
             if AI_RETRY_SHOWN.swap(false, Ordering::Relaxed) {
-                window::set_title(Some(t(if AI_CORRECTING.load(Ordering::Relaxed) { "app.ai_correcting" } else { "app.ai_working" })));
+                window::set_title(Some(t(if AI_CORRECTING.load(Ordering::Relaxed) {
+                    "app.ai_correcting"
+                } else {
+                    "app.ai_working"
+                })));
             }
             if AI_BUSY.load(Ordering::Relaxed) && !AI_FOR_PROGRAM.load(Ordering::Relaxed) {
                 window::set_result_live(&to_crlf(&ai::clean_answer(&AI_PARTIAL.lock().unwrap())));
@@ -2749,7 +3451,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             open_ai_setup();
         }
         WM_AI_PROGRESS => {
-            let title = t("app.ai_working_part").replacen("{}", &wparam.0.to_string(), 1).replacen("{}", &lparam.0.to_string(), 1);
+            let title = t("app.ai_working_part")
+                .replacen("{}", &wparam.0.to_string(), 1)
+                .replacen("{}", &lparam.0.to_string(), 1);
             window::set_title(Some(&title));
         }
         WM_TTS => {
@@ -2797,7 +3501,11 @@ fn main() {
         if test && std::env::var_os("VORLESER_TEST_DATA").is_none() {
             config::set_read_only();
         }
-        let name = if test { w!("Local\\Vorleser.Test") } else { w!("Local\\Vorleser.Instanz") };
+        let name = if test {
+            w!("Local\\Vorleser.Test")
+        } else {
+            w!("Local\\Vorleser.Instanz")
+        };
         let _mutex = CreateMutexW(None, true, name);
         if GetLastError() == ERROR_ALREADY_EXISTS {
             // Das Programm läuft schon: dessen Fenster zeigen bzw. ihm die Datei übergeben,
@@ -2812,7 +3520,12 @@ fn main() {
                             cbData: (wide.len() * 2) as u32,
                             lpData: wide.as_ptr() as *mut _,
                         };
-                        SendMessageW(running, WM_COPYDATA, Some(WPARAM(0)), Some(LPARAM(&data as *const _ as isize)));
+                        SendMessageW(
+                            running,
+                            WM_COPYDATA,
+                            Some(WPARAM(0)),
+                            Some(LPARAM(&data as *const _ as isize)),
+                        );
                     }
                     None => {
                         let _ = PostMessageW(Some(running), WM_SHOW_WINDOW, WPARAM(0), LPARAM(0));
@@ -2825,7 +3538,9 @@ fn main() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
 
-        let Ok(instance) = GetModuleHandleW(None) else { return };
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
         let class = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
@@ -2850,16 +3565,23 @@ fn main() {
         ) else {
             return;
         };
-        TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
+        TASKBAR_CREATED.store(
+            RegisterWindowMessageW(w!("TaskbarCreated")),
+            Ordering::Relaxed,
+        );
 
         // Die Sprache muss feststehen, bevor das Fenster seine Beschriftungen bekommt.
         // Im Testlauf lässt sich die Sprache über VORLESER_LANG vorgeben (für Screenshots).
         let saved = Config::load();
-        let language = std::env::var("VORLESER_LANG").ok().filter(|_| test).unwrap_or(saved.language);
+        let language = std::env::var("VORLESER_LANG")
+            .ok()
+            .filter(|_| test)
+            .unwrap_or(saved.language);
         i18n::init(&language);
         theme::set_choice(&saved.theme);
         window::enable_visual_styles();
-        let dialog = window::create(tray::load_icon(), on_window_command, load_file).unwrap_or_default();
+        let dialog =
+            window::create(tray::load_icon(), on_window_command, load_file).unwrap_or_default();
         // Tastenkürzel des Fensters; Strg+Z, X, C und V erledigt das Textfeld selbst.
         const CONTROL: u8 = 0x08 | 0x01; // FCONTROL | FVIRTKEY
         const KEY: u8 = 0x01; // FVIRTKEY
@@ -2869,25 +3591,22 @@ fn main() {
             (CONTROL, b'O' as u16, CMD_OPEN_FILE),
             (CONTROL, b'S' as u16, CMD_SAVE_WAV),
             (CONTROL, b'A' as u16, CMD_SELECT_ALL),
-            (KEY, 0x74, CMD_READ_WINDOW), // F5
-            (KEY, 0x75, CMD_PAUSE),       // F6
-            (KEY, 0x76, CMD_STOP),        // F7
-            (ALT, 0x25, CMD_PREV),        // Alt+Links
-            (ALT, 0x27, CMD_NEXT),        // Alt+Rechts
-            (KEY, 0x78, CMD_SUMMARIZE),   // F9
+            (KEY, 0x74, CMD_READ_WINDOW),   // F5
+            (KEY, 0x75, CMD_PAUSE),         // F6
+            (KEY, 0x76, CMD_STOP),          // F7
+            (ALT, 0x25, CMD_PREV),          // Alt+Links
+            (ALT, 0x27, CMD_NEXT),          // Alt+Rechts
+            (KEY, 0x78, CMD_SUMMARIZE),     // F9
             (SHIFT, 0x78, CMD_READ_RESULT), // Umschalt+F9
-            (KEY, 0x77, CMD_DICTATE),     // F8
-            (SHIFT, 0x77, CMD_CORRECT),   // Umschalt+F8
-            (CONTROL, 0xBC, CMD_SETTINGS), // Strg+Komma
+            (KEY, 0x77, CMD_DICTATE),       // F8
+            (SHIFT, 0x77, CMD_CORRECT),     // Umschalt+F8
+            (CONTROL, 0xBC, CMD_SETTINGS),  // Strg+Komma
         ]);
 
         match App::new(hwnd) {
             Ok(app) => APP.with(|cell| *cell.borrow_mut() = Some(app)),
             Err(e) => {
-                let text = HSTRING::from(format!(
-                    "{}\n\n{e}",
-                    t("app.windows_speech_output_sapi")
-                ));
+                let text = HSTRING::from(format!("{}\n\n{e}", t("app.windows_speech_output_sapi")));
                 MessageBoxW(None, &text, APP_NAME, MB_ICONERROR);
                 return;
             }
@@ -2906,8 +3625,12 @@ fn main() {
         }
         // Ergänzt bei einem Autostart-Eintrag für genau diese Datei das Argument --tray (ältere
         // Versionen trugen es nicht ein). Einträge für andere Kopien bleiben unangetastet.
-        if let (Some(command), Ok(exe), false) = (autostart_command(), std::env::current_exe(), test) {
-            let own = command.to_lowercase().contains(&exe.display().to_string().to_lowercase());
+        if let (Some(command), Ok(exe), false) =
+            (autostart_command(), std::env::current_exe(), test)
+        {
+            let own = command
+                .to_lowercase()
+                .contains(&exe.display().to_string().to_lowercase());
             if own && !command.contains(ARG_TRAY) {
                 set_autostart(true);
             }
@@ -2940,8 +3663,14 @@ mod tests {
 
     #[test]
     fn shortens_voice_names() {
-        assert_eq!(short_voice_name("Microsoft Hedda Desktop - German"), "Hedda");
-        assert_eq!(short_voice_name("Microsoft Katja - German (Germany)"), "Katja");
+        assert_eq!(
+            short_voice_name("Microsoft Hedda Desktop - German"),
+            "Hedda"
+        );
+        assert_eq!(
+            short_voice_name("Microsoft Katja - German (Germany)"),
+            "Katja"
+        );
         assert_eq!(short_voice_name("Thorsten HD (KI-Stimme)"), "Thorsten HD");
     }
 

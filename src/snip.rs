@@ -8,17 +8,20 @@ use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AlphaBlend, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush,
-    DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetDC, GetDIBits, InvalidateRect,
-    ReleaseDC, SelectObject, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HBITMAP, HDC, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetDC, GetDIBits,
+    InvalidateRect, ReleaseDC, SelectObject, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER,
+    BLENDFUNCTION, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HBITMAP, HDC, PAINTSTRUCT,
+    SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, LoadCursorW, RegisterClassW,
-    SetForegroundWindow, ShowWindow, IDC_CROSS, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SW_SHOW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SetForegroundWindow, ShowWindow, IDC_CROSS, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::i18n::t;
@@ -51,8 +54,14 @@ pub fn start(on_done: fn(Option<Selection>)) {
         return;
     }
     unsafe {
-        let origin = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
-        let size = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        let origin = (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+        );
+        let size = (
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        );
 
         // Bildschirm einfrieren: eine helle und eine abgedunkelte Kopie.
         let screen = GetDC(None);
@@ -60,15 +69,37 @@ pub fn start(on_done: fn(Option<Selection>)) {
         let dim = CreateCompatibleBitmap(screen, size.0, size.1);
         let dc = CreateCompatibleDC(Some(screen));
         let old = SelectObject(dc, bright.into());
-        let _ = BitBlt(dc, 0, 0, size.0, size.1, Some(screen), origin.0, origin.1, SRCCOPY);
+        let _ = BitBlt(
+            dc,
+            0,
+            0,
+            size.0,
+            size.1,
+            Some(screen),
+            origin.0,
+            origin.1,
+            SRCCOPY,
+        );
         SelectObject(dc, dim.into());
-        let _ = BitBlt(dc, 0, 0, size.0, size.1, Some(screen), origin.0, origin.1, SRCCOPY);
+        let _ = BitBlt(
+            dc,
+            0,
+            0,
+            size.0,
+            size.1,
+            Some(screen),
+            origin.0,
+            origin.1,
+            SRCCOPY,
+        );
         darken(dc, screen, size);
         SelectObject(dc, old);
         let _ = DeleteDC(dc);
         ReleaseDC(None, screen);
 
-        let Ok(instance) = GetModuleHandleW(None) else { return };
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
         if !REGISTERED.with(|r| r.replace(true)) {
             let class = WNDCLASSW {
                 lpfnWndProc: Some(wndproc),
@@ -99,7 +130,15 @@ pub fn start(on_done: fn(Option<Selection>)) {
             return;
         };
         STATE.with(|s| {
-            *s.borrow_mut() = Some(State { window, size, bright, dim, start: None, current: (0, 0), on_done });
+            *s.borrow_mut() = Some(State {
+                window,
+                size,
+                bright,
+                dim,
+                start: None,
+                current: (0, 0),
+                on_done,
+            });
         });
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
@@ -113,8 +152,22 @@ unsafe fn darken(dc: HDC, screen: HDC, size: (i32, i32)) {
     let black = CreateCompatibleBitmap(screen, 1, 1);
     let old = SelectObject(black_dc, black.into());
     let brush = CreateSolidBrush(COLORREF(0));
-    FillRect(black_dc, &RECT { left: 0, top: 0, right: 1, bottom: 1 }, brush);
-    let blend = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 120, AlphaFormat: 0 };
+    FillRect(
+        black_dc,
+        &RECT {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        },
+        brush,
+    );
+    let blend = BLENDFUNCTION {
+        BlendOp: 0,
+        BlendFlags: 0,
+        SourceConstantAlpha: 120,
+        AlphaFormat: 0,
+    };
     let _ = AlphaBlend(dc, 0, 0, size.0, size.1, black_dc, 0, 0, 1, 1, blend);
     SelectObject(black_dc, old);
     let _ = DeleteObject(brush.into());
@@ -125,7 +178,12 @@ unsafe fn darken(dc: HDC, screen: HDC, size: (i32, i32)) {
 fn selection_rect(state: &State) -> Option<RECT> {
     let (x0, y0) = state.start?;
     let (x1, y1) = state.current;
-    Some(RECT { left: x0.min(x1), top: y0.min(y1), right: x0.max(x1), bottom: y0.max(y1) })
+    Some(RECT {
+        left: x0.min(x1),
+        top: y0.min(y1),
+        right: x0.max(x1),
+        bottom: y0.max(y1),
+    })
 }
 
 unsafe fn paint(state: &State) {
@@ -141,10 +199,25 @@ unsafe fn paint(state: &State) {
     let _ = BitBlt(buffer_dc, 0, 0, w, h, Some(source), 0, 0, SRCCOPY);
     if let Some(r) = selection_rect(state) {
         SelectObject(source, state.bright.into());
-        let _ = BitBlt(buffer_dc, r.left, r.top, r.right - r.left, r.bottom - r.top, Some(source), r.left, r.top, SRCCOPY);
+        let _ = BitBlt(
+            buffer_dc,
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            Some(source),
+            r.left,
+            r.top,
+            SRCCOPY,
+        );
         let blue = CreateSolidBrush(COLORREF(0x00D7_7800));
         for inset in 0..2 {
-            let frame = RECT { left: r.left - inset, top: r.top - inset, right: r.right + inset, bottom: r.bottom + inset };
+            let frame = RECT {
+                left: r.left - inset,
+                top: r.top - inset,
+                right: r.right + inset,
+                bottom: r.bottom + inset,
+            };
             FrameRect(buffer_dc, &frame, blue);
         }
         let _ = DeleteObject(blue.into());
@@ -153,8 +226,18 @@ unsafe fn paint(state: &State) {
         SetBkMode(buffer_dc, TRANSPARENT);
         SetTextColor(buffer_dc, COLORREF(0x00FF_FFFF));
         let mut text: Vec<u16> = t("snip.hint").encode_utf16().collect();
-        let mut area = RECT { left: 0, top: 20, right: w, bottom: 70 };
-        DrawTextW(buffer_dc, &mut text, &mut area, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        let mut area = RECT {
+            left: 0,
+            top: 20,
+            right: w,
+            bottom: 70,
+        };
+        DrawTextW(
+            buffer_dc,
+            &mut text,
+            &mut area,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
     }
     let _ = BitBlt(target, 0, 0, w, h, Some(buffer_dc), 0, 0, SRCCOPY);
     SelectObject(source, old_source);
@@ -188,7 +271,15 @@ unsafe fn crop(state: &State, r: RECT) -> Selection {
         },
         ..Default::default()
     };
-    GetDIBits(part_dc, part, 0, h as u32, Some(bgra.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+    GetDIBits(
+        part_dc,
+        part,
+        0,
+        h as u32,
+        Some(bgra.as_mut_ptr() as *mut _),
+        &mut info,
+        DIB_RGB_COLORS,
+    );
     for pixel in bgra.chunks_exact_mut(4) {
         pixel[3] = 255;
     }
@@ -202,7 +293,9 @@ unsafe fn crop(state: &State, r: RECT) -> Selection {
 
 /// Schließt die Auswahl und meldet das Ergebnis.
 fn finish(selection: bool) {
-    let Some(state) = STATE.with(|s| s.borrow_mut().take()) else { return };
+    let Some(state) = STATE.with(|s| s.borrow_mut().take()) else {
+        return;
+    };
     let result = selection_rect(&state)
         .filter(|r| selection && r.right - r.left >= 6 && r.bottom - r.top >= 6)
         .map(|r| unsafe { crop(&state, r) });
@@ -216,7 +309,10 @@ fn finish(selection: bool) {
 }
 
 fn point(lparam: LPARAM) -> (i32, i32) {
-    ((lparam.0 & 0xffff) as i16 as i32, ((lparam.0 >> 16) & 0xffff) as i16 as i32)
+    (
+        (lparam.0 & 0xffff) as i16 as i32,
+        ((lparam.0 >> 16) & 0xffff) as i16 as i32,
+    )
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -271,4 +367,3 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     }
     LRESULT(0)
 }
-

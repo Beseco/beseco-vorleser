@@ -15,8 +15,8 @@ use crate::zip::Zip;
 
 /// Dateiendungen, die Vorleser öffnen kann.
 pub const EXTENSIONS: [&str; 17] = [
-    "txt", "md", "csv", "docx", "odt", "rtf", "epub", "html", "htm", "xhtml", "pdf", "png", "jpg", "jpeg", "bmp",
-    "tif", "tiff",
+    "txt", "md", "csv", "docx", "odt", "rtf", "epub", "html", "htm", "xhtml", "pdf", "png", "jpg",
+    "jpeg", "bmp", "tif", "tiff",
 ];
 const IMAGES: [&str; 7] = ["png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif"];
 
@@ -26,7 +26,10 @@ pub fn is_supported(path: &str) -> bool {
 }
 
 fn extension(path: &str) -> String {
-    Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+    Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
 }
 
 /// Liest den Text einer Datei. `progress` erhält bei PDFs Seite und Seitenzahl und bricht mit
@@ -63,7 +66,10 @@ pub fn decode(bytes: &[u8]) -> String {
         return String::from_utf8_lossy(rest).into_owned();
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .collect();
         return String::from_utf16_lossy(&units);
     }
     match std::str::from_utf8(bytes) {
@@ -74,13 +80,23 @@ pub fn decode(bytes: &[u8]) -> String {
 
 /// Seiten einer PDF als Zeilen: aus der Textebene, wo es eine gibt, sonst per Texterkennung
 /// (Scans). `progress` erhält Seite und Seitenzahl der Texterkennung.
-pub fn pdf_pages(path: &str, progress: impl FnMut(u32, u32) -> bool) -> Result<Vec<Vec<Line>>, String> {
+pub fn pdf_pages(
+    path: &str,
+    progress: impl FnMut(u32, u32) -> bool,
+) -> Result<Vec<Vec<Line>>, String> {
     let data = std::fs::read(path).map_err(|_| t("app.file_unreadable").to_string())?;
     let parsed = crate::pdf::extract(&data);
     let missing: Option<Vec<u32>> = parsed.as_ref().map(|pages| {
-        pages.iter().enumerate().filter(|(_, p)| !p.readable).map(|(i, _)| i as u32).collect()
+        pages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.readable)
+            .map(|(i, _)| i as u32)
+            .collect()
     });
-    let mut pages: Vec<Vec<Line>> = parsed.map(|pages| pages.into_iter().map(|p| p.lines).collect()).unwrap_or_default();
+    let mut pages: Vec<Vec<Line>> = parsed
+        .map(|pages| pages.into_iter().map(|p| p.lines).collect())
+        .unwrap_or_default();
     if missing.as_ref().is_some_and(|m| m.is_empty()) {
         return Ok(pages);
     }
@@ -91,7 +107,10 @@ pub fn pdf_pages(path: &str, progress: impl FnMut(u32, u32) -> bool) -> Result<V
         let lines = rows
             .iter()
             .enumerate()
-            .map(|(i, row)| Line { text: row.trim().to_string(), top: i as f32 / rows.len().max(2).saturating_sub(1) as f32 })
+            .map(|(i, row)| Line {
+                text: row.trim().to_string(),
+                top: i as f32 / rows.len().max(2).saturating_sub(1) as f32,
+            })
             .collect();
         let index = index as usize;
         if index < pages.len() {
@@ -130,8 +149,19 @@ fn edge_key(text: &str) -> String {
 /// Eine Seitenzahl wie „7“, „- 7 -“, „Seite 7 von 12“, „Page 7 of 12“, „7/12“.
 fn is_page_number(text: &str) -> bool {
     let key = edge_key(text);
-    let core: String = key.chars().filter(|c| !matches!(c, '-' | '–' | '—' | '|' | '·' | '.' | '(' | ')' | '[' | ']' | ' ')).collect();
-    matches!(core.as_str(), "#" | "seite#" | "seite#von#" | "page#" | "page#of#" | "#/#" | "s#" | "#von#" | "#of#")
+    let core: String = key
+        .chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '-' | '–' | '—' | '|' | '·' | '.' | '(' | ')' | '[' | ']' | ' '
+            )
+        })
+        .collect();
+    matches!(
+        core.as_str(),
+        "#" | "seite#" | "seite#von#" | "page#" | "page#of#" | "#/#" | "s#" | "#von#" | "#of#"
+    )
 }
 
 /// Lässt Kopf- und Fußzeilen weg: Zeilen ganz oben oder unten, die auf vielen Seiten (bis auf
@@ -157,7 +187,11 @@ pub fn strip_edges(pages: &mut [Vec<Line>]) -> usize {
     let mut removed = 0;
     for page in pages.iter_mut() {
         let before = page.len();
-        page.retain(|line| !(in_edge(line) && (seen.get(&key(line)).is_some_and(|n| *n >= needed) || is_page_number(&line.text))));
+        page.retain(|line| {
+            !(in_edge(line)
+                && (seen.get(&key(line)).is_some_and(|n| *n >= needed)
+                    || is_page_number(&line.text)))
+        });
         removed += before - page.len();
         // Leere Zeilen am Rand der Seite fallen mit weg.
         while page.first().is_some_and(|l| l.text.is_empty()) {
@@ -180,7 +214,13 @@ pub fn page_edges(pages: &[Vec<Line>], count: usize) -> Vec<(Vec<String>, Vec<St
             let mut filled: Vec<&Line> = page.iter().filter(|l| !l.text.is_empty()).collect();
             filled.sort_by(|a, b| a.top.total_cmp(&b.top));
             let head = filled.iter().take(count).map(|l| l.text.clone()).collect();
-            let tail = filled.iter().rev().take(count).rev().map(|l| l.text.clone()).collect();
+            let tail = filled
+                .iter()
+                .rev()
+                .take(count)
+                .rev()
+                .map(|l| l.text.clone())
+                .collect();
             (head, tail)
         })
         .collect()
@@ -190,17 +230,35 @@ pub fn page_edges(pages: &[Vec<Line>], count: usize) -> Vec<(Vec<String>, Vec<St
 /// der Seiten und nur, wenn die Zeile ganz außen steht oder sich auf mehreren Seiten
 /// wiederholt (so bleiben Titel und Kapitelüberschriften erhalten, die die KI verwechselt).
 pub fn remove_lines(pages: &mut [Vec<Line>], lines: &[String], count: usize) -> usize {
-    let keys: Vec<String> = lines.iter().map(|l| edge_key(l)).filter(|k| !k.is_empty()).collect();
+    let keys: Vec<String> = lines
+        .iter()
+        .map(|l| edge_key(l))
+        .filter(|k| !k.is_empty())
+        .collect();
     // Ränder einer Seite (nach der Lage) und die beiden äußersten Zeilen.
     let edges_of = |page: &Vec<Line>| -> (Vec<usize>, [Option<usize>; 2]) {
-        let mut filled: Vec<usize> = page.iter().enumerate().filter(|(_, l)| !l.text.is_empty()).map(|(i, _)| i).collect();
+        let mut filled: Vec<usize> = page
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| !l.text.is_empty())
+            .map(|(i, _)| i)
+            .collect();
         filled.sort_by(|a, b| page[*a].top.total_cmp(&page[*b].top));
-        let edge = filled.iter().take(count).chain(filled.iter().rev().take(count)).copied().collect();
+        let edge = filled
+            .iter()
+            .take(count)
+            .chain(filled.iter().rev().take(count))
+            .copied()
+            .collect();
         (edge, [filled.first().copied(), filled.last().copied()])
     };
     let mut repeats: HashMap<String, usize> = HashMap::new();
     for page in pages.iter() {
-        let mut seen: Vec<String> = edges_of(page).0.iter().map(|i| edge_key(&page[*i].text)).collect();
+        let mut seen: Vec<String> = edges_of(page)
+            .0
+            .iter()
+            .map(|i| edge_key(&page[*i].text))
+            .collect();
         seen.sort();
         seen.dedup();
         for key in seen {
@@ -215,7 +273,8 @@ pub fn remove_lines(pages: &mut [Vec<Line>], lines: &[String], count: usize) -> 
             .copied()
             .filter(|i| {
                 let key = edge_key(&page[*i].text);
-                keys.contains(&key) && (outermost.contains(&Some(*i)) || repeats.get(&key).is_some_and(|n| *n >= 2))
+                keys.contains(&key)
+                    && (outermost.contains(&Some(*i)) || repeats.get(&key).is_some_and(|n| *n >= 2))
             })
             .collect();
         drop.sort_unstable();
@@ -245,8 +304,9 @@ pub fn join_pages(pages: &[Vec<Line>]) -> String {
 pub(crate) fn windows_1252(byte: u8) -> char {
     // 0x80–0x9F weichen von Latin-1 ab (u. a. €, Anführungszeichen, Gedankenstrich).
     const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’',
-        '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
+        'ž', 'Ÿ',
     ];
     match byte {
         0x80..=0x9F => HIGH[(byte - 0x80) as usize],
@@ -320,7 +380,11 @@ fn entities(text: &str) -> String {
 
 /// Geht die Tags eines XML-Dokuments durch. `on_tag` erhält den Namen (mit `/` vorn bei
 /// schließenden Tags) und gibt zurück, was an dieser Stelle in den Text kommt.
-fn walk_xml(xml: &str, mut on_tag: impl FnMut(&str) -> Option<&'static str>, text_inside: impl Fn(&[String]) -> bool) -> String {
+fn walk_xml(
+    xml: &str,
+    mut on_tag: impl FnMut(&str) -> Option<&'static str>,
+    text_inside: impl Fn(&[String]) -> bool,
+) -> String {
     let mut out = String::new();
     let mut stack: Vec<String> = Vec::new();
     let mut rest = xml;
@@ -336,7 +400,11 @@ fn walk_xml(xml: &str, mut on_tag: impl FnMut(&str) -> Option<&'static str>, tex
             continue;
         }
         let self_closing = tag.ends_with('/');
-        let name = tag.trim_end_matches('/').split_whitespace().next().unwrap_or("");
+        let name = tag
+            .trim_end_matches('/')
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
         if let Some(name) = name.strip_prefix('/') {
             if let Some(i) = stack.iter().rposition(|n| n == name) {
                 stack.truncate(i);
@@ -378,7 +446,9 @@ fn tidy(text: &str) -> String {
 
 fn docx(data: &[u8]) -> Result<String, String> {
     let zip = Zip::open(data).ok_or_else(|| t("app.file_unreadable").to_string())?;
-    let xml = zip.read_text("word/document.xml").ok_or_else(|| t("app.file_unreadable").to_string())?;
+    let xml = zip
+        .read_text("word/document.xml")
+        .ok_or_else(|| t("app.file_unreadable").to_string())?;
     let text = walk_xml(
         &xml,
         |tag| match tag {
@@ -394,7 +464,9 @@ fn docx(data: &[u8]) -> Result<String, String> {
 
 fn odt(data: &[u8]) -> Result<String, String> {
     let zip = Zip::open(data).ok_or_else(|| t("app.file_unreadable").to_string())?;
-    let xml = zip.read_text("content.xml").ok_or_else(|| t("app.file_unreadable").to_string())?;
+    let xml = zip
+        .read_text("content.xml")
+        .ok_or_else(|| t("app.file_unreadable").to_string())?;
     let text = walk_xml(
         &xml,
         |tag| match tag {
@@ -450,9 +522,18 @@ fn percent_decode(text: &str) -> String {
 fn epub(data: &[u8]) -> Result<String, String> {
     let unreadable = || t("app.file_unreadable").to_string();
     let zip = Zip::open(data).ok_or_else(unreadable)?;
-    let container = zip.read_text("META-INF/container.xml").ok_or_else(unreadable)?;
-    let rootfile = container.find("<rootfile ").map(|i| &container[i..]).ok_or_else(unreadable)?;
-    let opf_path = attribute(&rootfile[..rootfile.find('>').unwrap_or(rootfile.len())], "full-path").ok_or_else(unreadable)?;
+    let container = zip
+        .read_text("META-INF/container.xml")
+        .ok_or_else(unreadable)?;
+    let rootfile = container
+        .find("<rootfile ")
+        .map(|i| &container[i..])
+        .ok_or_else(unreadable)?;
+    let opf_path = attribute(
+        &rootfile[..rootfile.find('>').unwrap_or(rootfile.len())],
+        "full-path",
+    )
+    .ok_or_else(unreadable)?;
     let opf = zip.read_text(opf_path).ok_or_else(unreadable)?;
     let base = opf_path.rsplit_once('/').map_or("", |(dir, _)| dir);
 
@@ -473,7 +554,9 @@ fn epub(data: &[u8]) -> Result<String, String> {
     }
     let mut text = String::new();
     for id in spine {
-        let Some((_, path)) = manifest.iter().find(|(i, _)| *i == id) else { continue };
+        let Some((_, path)) = manifest.iter().find(|(i, _)| *i == id) else {
+            continue;
+        };
         if let Some(chapter) = zip.read_text(path) {
             text.push_str(&html_to_text(&chapter));
             text.push_str("\n\n");
@@ -485,8 +568,28 @@ fn epub(data: &[u8]) -> Result<String, String> {
 /// HTML ohne Tags; Blöcke werden zu Absätzen, Skripte und Stile fallen weg.
 pub fn html_to_text(html: &str) -> String {
     const BLOCKS: [&str; 22] = [
-        "p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "header", "footer",
-        "blockquote", "pre", "ul", "ol", "table", "dd", "dt",
+        "p",
+        "div",
+        "br",
+        "li",
+        "tr",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "section",
+        "article",
+        "header",
+        "footer",
+        "blockquote",
+        "pre",
+        "ul",
+        "ol",
+        "table",
+        "dd",
+        "dt",
     ];
     let text = walk_xml(
         html,
@@ -510,7 +613,10 @@ pub fn html_to_text(html: &str) -> String {
         },
     );
     // HTML fasst Leerraum innerhalb einer Zeile zusammen.
-    let lines: Vec<String> = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
     tidy(&lines.join("\n"))
 }
 
@@ -518,8 +624,18 @@ pub fn html_to_text(html: &str) -> String {
 /// Kopfbereiche wie Schrift- und Farbtabellen übersprungen.
 pub fn rtf(source: &str) -> String {
     const SKIP: [&str; 12] = [
-        "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "footer", "listtable",
-        "listoverridetable", "themedata", "datastore",
+        "fonttbl",
+        "colortbl",
+        "stylesheet",
+        "info",
+        "pict",
+        "object",
+        "header",
+        "footer",
+        "listtable",
+        "listoverridetable",
+        "themedata",
+        "datastore",
     ];
     let mut out = String::new();
     // Je Gruppe: wird sie übersprungen, und wie viele Ersatzzeichen folgen nach \uN.
@@ -560,7 +676,8 @@ pub fn rtf(source: &str) -> String {
                             i += 1;
                         }
                     }
-                    let number: Option<i32> = bytes[num_start..i].iter().collect::<String>().parse().ok();
+                    let number: Option<i32> =
+                        bytes[num_start..i].iter().collect::<String>().parse().ok();
                     if i < bytes.len() && bytes[i] == ' ' {
                         i += 1;
                     }
@@ -610,7 +727,10 @@ pub fn rtf(source: &str) -> String {
                             }
                         }
                         '\'' => {
-                            let hex: String = bytes.get(i..i + 2).map(|h| h.iter().collect()).unwrap_or_default();
+                            let hex: String = bytes
+                                .get(i..i + 2)
+                                .map(|h| h.iter().collect())
+                                .unwrap_or_default();
                             i += 2;
                             if pending_skip > 0 {
                                 pending_skip -= 1;
@@ -652,30 +772,226 @@ mod tests {
     #[ignore]
     fn ai_finds_page_edges() {
         let data = std::fs::read(std::env::var("VORLESER_PDF").unwrap()).unwrap();
-        let mut pages: Vec<Vec<Line>> = crate::pdf::extract(&data).unwrap().into_iter().map(|p| p.lines).collect();
-        let provider = crate::ai::Provider { kind: crate::ai::Kind::Ollama, url: "http://localhost:11434".into(), key: String::new(), model: "qwen3.5:4b".into() };
+        let mut pages: Vec<Vec<Line>> = crate::pdf::extract(&data)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.lines)
+            .collect();
+        let provider = crate::ai::Provider {
+            kind: crate::ai::Kind::Ollama,
+            url: "http://localhost:11434".into(),
+            key: String::new(),
+            model: "qwen3.5:4b".into(),
+        };
         let start = std::time::Instant::now();
         let lines = provider.page_edges(&page_edges(&pages, 3)).unwrap();
         println!("KI nach {:?}: {lines:?}", start.elapsed());
         let removed = remove_lines(&mut pages, &lines, 3);
         let text = join_pages(&pages);
-        println!("{removed} Zeilen entfernt, Datum noch drin: {}, Adresse noch drin: {}", text.contains("22.10.26"), text.contains("file:///"));
-        println!("Absätze \"Zuständig ist das Team\": {}", text.matches("Zuständig ist das Team").count());
+        println!(
+            "{removed} Zeilen entfernt, Datum noch drin: {}, Adresse noch drin: {}",
+            text.contains("22.10.26"),
+            text.contains("file:///")
+        );
+        println!(
+            "Absätze \"Zuständig ist das Team\": {}",
+            text.matches("Zuständig ist das Team").count()
+        );
     }
 
     #[test]
     fn strips_headers_footers_and_page_numbers() {
         let pdf = crate::pdf::tests::sample_pdf(&[
-            vec!["Beseco GmbH – Angebot 2026", "Erster Absatz der ersten Seite.", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "Seite 1 von 3"],
-            vec!["Beseco GmbH – Angebot 2026", "Mitte der Arbeit auf Seite zwei.", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "Seite 2 von 3"],
-            vec!["Beseco GmbH – Angebot 2026", "Schluss auf der letzten Seite.", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "Seite 3 von 3"],
+            vec![
+                "Beseco GmbH – Angebot 2026",
+                "Erster Absatz der ersten Seite.",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "Seite 1 von 3",
+            ],
+            vec![
+                "Beseco GmbH – Angebot 2026",
+                "Mitte der Arbeit auf Seite zwei.",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "Seite 2 von 3",
+            ],
+            vec![
+                "Beseco GmbH – Angebot 2026",
+                "Schluss auf der letzten Seite.",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "Seite 3 von 3",
+            ],
         ]);
-        let mut pages: Vec<Vec<Line>> = crate::pdf::extract(&pdf).unwrap().into_iter().map(|p| p.lines).collect();
+        let mut pages: Vec<Vec<Line>> = crate::pdf::extract(&pdf)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.lines)
+            .collect();
         assert_eq!(strip_edges(&mut pages), 6);
         let text = join_pages(&pages);
-        assert!(text.contains("Erster Absatz") && text.contains("Schluss auf"), "{text}");
-        assert!(!text.contains("Beseco GmbH") && !text.contains("Seite 1 von 3"), "{text}");
-        assert!(is_page_number("- 12 -") && is_page_number("Page 3 of 10") && is_page_number("7/12"));
+        assert!(
+            text.contains("Erster Absatz") && text.contains("Schluss auf"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Beseco GmbH") && !text.contains("Seite 1 von 3"),
+            "{text}"
+        );
+        assert!(
+            is_page_number("- 12 -") && is_page_number("Page 3 of 10") && is_page_number("7/12")
+        );
         assert!(!is_page_number("12 Monate Garantie"));
     }
     use crate::zip::build;
@@ -684,7 +1000,10 @@ mod tests {
     fn reads_docx() {
         let xml = r#"<?xml version="1.0"?><w:document><w:body><w:p><w:r><w:t>Erster</w:t></w:r><w:r><w:t xml:space="preserve"> Absatz &amp; mehr</w:t></w:r></w:p><w:p><w:r><w:t>Zweiter</w:t><w:tab/><w:t>mit Tab</w:t></w:r></w:p><w:p><w:r><w:instrText>FELD</w:instrText></w:r></w:p></w:body></w:document>"#;
         let data = build(&[("[Content_Types].xml", "<x/>"), ("word/document.xml", xml)]);
-        assert_eq!(docx(&data).unwrap(), "Erster Absatz & mehr\nZweiter\tmit Tab");
+        assert_eq!(
+            docx(&data).unwrap(),
+            "Erster Absatz & mehr\nZweiter\tmit Tab"
+        );
     }
 
     #[test]
@@ -716,7 +1035,10 @@ mod tests {
     #[test]
     fn converts_rtf() {
         let source = r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}{\colortbl;\red0\green0\blue0;}{\*\generator Word;}\f0 Gr\'fc\'dfe aus \b Freising\b0.\par Zweite Zeile mit \u8364? Euro\tab Ende\par}";
-        assert_eq!(rtf(source), "Grüße aus Freising.\nZweite Zeile mit € Euro\tEnde");
+        assert_eq!(
+            rtf(source),
+            "Grüße aus Freising.\nZweite Zeile mit € Euro\tEnde"
+        );
     }
 
     #[test]

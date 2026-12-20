@@ -38,7 +38,9 @@ pub fn set(hwnd: HWND, message: u32, modifiers: u32) {
     }
     INSTALL.call_once(|| {
         std::thread::spawn(|| unsafe {
-            let Ok(module) = GetModuleHandleW(None) else { return };
+            let Ok(module) = GetModuleHandleW(None) else {
+                return;
+            };
             if SetWindowsHookExW(WH_MOUSE_LL, Some(hook), Some(module.into()), 0).is_err() {
                 return;
             }

@@ -1,7 +1,9 @@
 //! KI-Check: schätzt ohne Download ab, was dieser Rechner lokal schafft.
 
 use windows::core::w;
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
+};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
@@ -45,8 +47,12 @@ pub fn detect() -> Hardware {
             String::new()
         }
     };
-    let mut memory = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-    let ram_gb = unsafe { GlobalMemoryStatusEx(&mut memory) }.map_or(0.0, |()| memory.ullTotalPhys as f64 / 1_073_741_824.0);
+    let mut memory = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    let ram_gb = unsafe { GlobalMemoryStatusEx(&mut memory) }
+        .map_or(0.0, |()| memory.ullTotalPhys as f64 / 1_073_741_824.0);
     Hardware {
         cpu,
         threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -61,13 +67,21 @@ fn gpu() -> Option<(String, f64)> {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
         let mut best: Option<(String, f64)> = None;
         for index in 0.. {
-            let Ok(adapter) = factory.EnumAdapters1(index) else { break };
-            let Ok(desc) = adapter.GetDesc1() else { continue };
+            let Ok(adapter) = factory.EnumAdapters1(index) else {
+                break;
+            };
+            let Ok(desc) = adapter.GetDesc1() else {
+                continue;
+            };
             if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
                 continue;
             }
             let vram = desc.DedicatedVideoMemory as f64 / 1_073_741_824.0;
-            let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+            let len = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
             let name = String::from_utf16_lossy(&desc.Description[..len]);
             if best.as_ref().is_none_or(|(_, v)| vram > *v) {
                 best = Some((name, vram));
@@ -143,16 +157,29 @@ mod tests {
     #[test]
     fn detects_this_computer() {
         let hardware = detect();
-        println!("{} | {} Threads | AVX2 {} | {:.1} GB | {:?}", hardware.cpu, hardware.threads, hardware.avx2, hardware.ram_gb, hardware.gpu);
+        println!(
+            "{} | {} Threads | AVX2 {} | {:.1} GB | {:?}",
+            hardware.cpu, hardware.threads, hardware.avx2, hardware.ram_gb, hardware.gpu
+        );
         assert!(hardware.ram_gb > 1.0 && hardware.threads >= 1);
     }
 
     #[test]
     fn rates_typical_office_pc() {
-        let office = Hardware { cpu: "i7".into(), threads: 8, avx2: true, ram_gb: 15.8, gpu: Some(("Intel UHD".into(), 0.1)) };
+        let office = Hardware {
+            cpu: "i7".into(),
+            threads: 8,
+            avx2: true,
+            ram_gb: 15.8,
+            gpu: Some(("Intel UHD".into(), 0.1)),
+        };
         assert_eq!(office.local_llm(), Rating::Slow);
         assert_eq!(office.dictation(), Rating::Good);
-        let gaming = Hardware { gpu: Some(("RTX".into(), 8.0)), ram_gb: 32.0, ..office };
+        let gaming = Hardware {
+            gpu: Some(("RTX".into(), 8.0)),
+            ram_gb: 32.0,
+            ..office
+        };
         assert_eq!(gaming.local_llm(), Rating::Good);
     }
 }

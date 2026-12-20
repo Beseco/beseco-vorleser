@@ -9,27 +9,32 @@ use std::sync::Mutex;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontIndirectW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    FillRgn, GetObjectW, SelectObject, SetBkColor, SetBkMode, SetTextColor, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE,
-    DT_VCENTER, HBRUSH, HDC, HFONT, LOGFONTW, PAINTSTRUCT, TRANSPARENT,
+    BeginPaint, CreateFontIndirectW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW,
+    EndPaint, FillRect, FillRgn, GetObjectW, SelectObject, SetBkColor, SetBkMode, SetTextColor,
+    DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HFONT, LOGFONTW, PAINTSTRUCT,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowTextLengthW, GetWindowTextW, LoadCursorW,
-    MessageBoxW, PostMessageW, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow,
-    BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWN, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
-    CB_GETITEMDATA, CB_RESETCONTENT, CB_SETCURSEL, CB_SETITEMDATA, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_PASSWORD, HMENU,
-    IDC_ARROW, MB_ICONWARNING, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLORBTN, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_MEASUREITEM, WM_PAINT,
-    WM_SETFONT, WM_USER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_OVERLAPPED,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowTextLengthW,
+    GetWindowTextW, LoadCursorW, MessageBoxW, PostMessageW, RegisterClassW, SendMessageW,
+    SetForegroundWindow, SetWindowTextW, ShowWindow, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON,
+    CBN_SELCHANGE, CBS_DROPDOWN, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_GETITEMDATA,
+    CB_RESETCONTENT, CB_SETCURSEL, CB_SETITEMDATA, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_PASSWORD,
+    HMENU, IDC_ARROW, MB_ICONWARNING, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_DRAWITEM, WM_MEASUREITEM, WM_PAINT, WM_SETFONT, WM_USER, WNDCLASSW, WS_CAPTION, WS_CHILD,
+    WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WS_VSCROLL,
 };
 
 use crate::ai::{Correction, Kind, Provider};
-use crate::config::{format_hotkey, parse_hotkey, parse_mouse_trigger, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
+use crate::config::{
+    format_hotkey, parse_hotkey, parse_mouse_trigger, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
+};
 use crate::i18n::{self, t};
 use crate::theme;
 use crate::window::message_font;
@@ -124,7 +129,13 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 5] = [Page::Reading, Page::Dictation, Page::Ai, Page::Shortcuts, Page::General];
+    const ALL: [Page; 5] = [
+        Page::Reading,
+        Page::Dictation,
+        Page::Ai,
+        Page::Shortcuts,
+        Page::General,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -172,12 +183,23 @@ const MOUSE_OPTIONS: [(&str, &str); 5] = [
 ];
 
 /// Anzeige der Werte von `theme::CHOICES`.
-const THEME_LABELS: [&str; 3] = ["settings.theme_auto", "settings.theme_light", "settings.theme_dark"];
+const THEME_LABELS: [&str; 3] = [
+    "settings.theme_auto",
+    "settings.theme_light",
+    "settings.theme_dark",
+];
 
 /// Anzeige und Wert für `language`: „automatisch“ und alle verfügbaren Sprachen.
 fn language_options() -> Vec<(String, String)> {
-    let mut options = vec![(t("menu.language_auto").replace('&', ""), i18n::AUTO.to_string())];
-    options.extend(i18n::languages().into_iter().map(|(code, name)| (name.to_string(), code.to_string())));
+    let mut options = vec![(
+        t("menu.language_auto").replace('&', ""),
+        i18n::AUTO.to_string(),
+    )];
+    options.extend(
+        i18n::languages()
+            .into_iter()
+            .map(|(code, name)| (name.to_string(), code.to_string())),
+    );
     options
 }
 
@@ -350,9 +372,21 @@ struct Builder {
 }
 
 impl Builder {
-    unsafe fn create(&mut self, class: PCWSTR, text: &str, style: u32, ex: WINDOW_EX_STYLE, id: u32, rect: (i32, i32, i32, i32)) -> HWND {
+    unsafe fn create(
+        &mut self,
+        class: PCWSTR,
+        text: &str,
+        style: u32,
+        ex: WINDOW_EX_STYLE,
+        id: u32,
+        rect: (i32, i32, i32, i32),
+    ) -> HWND {
         let (x, y, width, height) = rect;
-        let visible = if self.page == 0 { WS_VISIBLE } else { WINDOW_STYLE(0) };
+        let visible = if self.page == 0 {
+            WS_VISIBLE
+        } else {
+            WINDOW_STYLE(0)
+        };
         let control = CreateWindowExW(
             ex,
             class,
@@ -368,7 +402,12 @@ impl Builder {
             None,
         )
         .unwrap_or_default();
-        SendMessageW(control, WM_SETFONT, Some(WPARAM(self.font.0 as usize)), Some(LPARAM(1)));
+        SendMessageW(
+            control,
+            WM_SETFONT,
+            Some(WPARAM(self.font.0 as usize)),
+            Some(LPARAM(1)),
+        );
         self.pages.push((control, self.page));
         control
     }
@@ -376,8 +415,22 @@ impl Builder {
     /// Neue Seite mit Überschrift und Untertitel.
     unsafe fn page(&mut self, page: Page) {
         self.page = page.index();
-        let title = self.create(w!("STATIC"), page.label(), 0, WINDOW_EX_STYLE(0), 0, (CX, 24, CW, 36));
-        let subtitle = self.create(w!("STATIC"), page.subtitle(), 0, WINDOW_EX_STYLE(0), 0, (CX, 62, CW, 22));
+        let title = self.create(
+            w!("STATIC"),
+            page.label(),
+            0,
+            WINDOW_EX_STYLE(0),
+            0,
+            (CX, 24, CW, 36),
+        );
+        let subtitle = self.create(
+            w!("STATIC"),
+            page.subtitle(),
+            0,
+            WINDOW_EX_STYLE(0),
+            0,
+            (CX, 62, CW, 22),
+        );
         self.muted.push(subtitle);
         self.titles.push((title, subtitle));
         self.y = TOP;
@@ -388,7 +441,14 @@ impl Builder {
         if self.y > TOP {
             self.y += 14;
         }
-        let heading = self.create(w!("STATIC"), text, 0, WINDOW_EX_STYLE(0), 0, (CX, self.y, CW, 22));
+        let heading = self.create(
+            w!("STATIC"),
+            text,
+            0,
+            WINDOW_EX_STYLE(0),
+            0,
+            (CX, self.y, CW, 22),
+        );
         self.headings.push(heading);
         self.y += 32;
     }
@@ -400,38 +460,90 @@ impl Builder {
 
     /// Beschriftung links, die bis kurz vor `right` reicht.
     unsafe fn label_until(&mut self, text: &str, right: i32) {
-        self.create(w!("STATIC"), text, 0, WINDOW_EX_STYLE(0), 0, (CX, self.y + 5, right - CX - 12, 22));
+        self.create(
+            w!("STATIC"),
+            text,
+            0,
+            WINDOW_EX_STYLE(0),
+            0,
+            (CX, self.y + 5, right - CX - 12, 22),
+        );
     }
 
     unsafe fn combo(&mut self, id: u32, x: i32, width: i32, editable: bool) -> HWND {
-        let kind = if editable { CBS_DROPDOWN } else { CBS_DROPDOWNLIST } as u32;
-        self.create(w!("COMBOBOX"), "", WS_TABSTOP.0 | WS_VSCROLL.0 | kind, WINDOW_EX_STYLE(0), id, (x, self.y, width, 320))
+        let kind = if editable {
+            CBS_DROPDOWN
+        } else {
+            CBS_DROPDOWNLIST
+        } as u32;
+        self.create(
+            w!("COMBOBOX"),
+            "",
+            WS_TABSTOP.0 | WS_VSCROLL.0 | kind,
+            WINDOW_EX_STYLE(0),
+            id,
+            (x, self.y, width, 320),
+        )
     }
 
     /// Eingabefeld; so hoch wie die Auswahllisten, damit die Zeilen gleich aussehen.
     unsafe fn edit(&mut self, text: &str, cue: &str, password: bool) -> HWND {
-        let style = WS_TABSTOP.0 | ES_AUTOHSCROLL as u32 | if password { ES_PASSWORD as u32 } else { 0 };
-        let edit = self.create(w!("EDIT"), text, style, WS_EX_CLIENTEDGE, 0, (FX, self.y, FW, FIELD_H));
+        let style =
+            WS_TABSTOP.0 | ES_AUTOHSCROLL as u32 | if password { ES_PASSWORD as u32 } else { 0 };
+        let edit = self.create(
+            w!("EDIT"),
+            text,
+            style,
+            WS_EX_CLIENTEDGE,
+            0,
+            (FX, self.y, FW, FIELD_H),
+        );
         if !cue.is_empty() {
             let cue = HSTRING::from(cue);
-            SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
+            SendMessageW(
+                edit,
+                EM_SETCUEBANNER,
+                Some(WPARAM(1)),
+                Some(LPARAM(cue.as_ptr() as isize)),
+            );
         }
         edit
     }
 
     unsafe fn button(&mut self, text: &str, id: u32, x: i32, width: i32) -> HWND {
-        self.create(w!("BUTTON"), text, WS_TABSTOP.0, WINDOW_EX_STYLE(0), id, (x, self.y - 1, width, 30))
+        self.create(
+            w!("BUTTON"),
+            text,
+            WS_TABSTOP.0,
+            WINDOW_EX_STYLE(0),
+            id,
+            (x, self.y - 1, width, 30),
+        )
     }
 
     unsafe fn checkbox(&mut self, text: &str, indent: i32) -> HWND {
-        let check = self.create(w!("BUTTON"), text, WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32, WINDOW_EX_STYLE(0), 0, (CX + indent, self.y, CW - indent, 24));
+        let check = self.create(
+            w!("BUTTON"),
+            text,
+            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+            WINDOW_EX_STYLE(0),
+            0,
+            (CX + indent, self.y, CW - indent, 24),
+        );
         self.y += 32;
         check
     }
 
     /// Grauer Hinweis über `lines` Zeilen.
     unsafe fn note(&mut self, text: &str, x: i32, width: i32, lines: i32) -> HWND {
-        let note = self.create(w!("STATIC"), text, 0, WINDOW_EX_STYLE(0), 0, (x, self.y + 5, width, 20 * lines));
+        let note = self.create(
+            w!("STATIC"),
+            text,
+            0,
+            WINDOW_EX_STYLE(0),
+            0,
+            (x, self.y + 5, width, 20 * lines),
+        );
         self.muted.push(note);
         note
     }
@@ -451,7 +563,9 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         return;
     }
     unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else { return };
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
         let white = CreateSolidBrush(WHITE);
         let class = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
@@ -465,7 +579,12 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
 
         let dpi = GetDpiForSystem();
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
-        let mut frame = RECT { left: 0, top: 0, right: px(WIDTH), bottom: px(HEIGHT) };
+        let mut frame = RECT {
+            left: 0,
+            top: 0,
+            right: px(WIDTH),
+            bottom: px(HEIGHT),
+        };
         let _ = AdjustWindowRectExForDpi(&mut frame, style, false, WS_EX_CONTROLPARENT, dpi);
         let Ok(window) = CreateWindowExW(
             WS_EX_CONTROLPARENT,
@@ -503,14 +622,28 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         // Vor dem Anlegen der Seitenleiste bereitstellen: Sie fragt beim Erzeugen nach der Zeilenhöhe.
         LOOK.with(|l| *l.borrow_mut() = Some(look));
 
-        let mut b = Builder { window, font, page: 0, pages: Vec::new(), muted: Vec::new(), headings: Vec::new(), titles: Vec::new(), y: TOP };
+        let mut b = Builder {
+            window,
+            font,
+            page: 0,
+            pages: Vec::new(),
+            muted: Vec::new(),
+            headings: Vec::new(),
+            titles: Vec::new(),
+            y: TOP,
+        };
 
         // Seitenleiste.
         let nav = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("LISTBOX"),
             PCWSTR::null(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | WINDOW_STYLE(
+                    LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
+                ),
             px(10),
             px(16),
             px(NAV - 20),
@@ -523,7 +656,12 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         .unwrap_or_default();
         for page in Page::ALL {
             let label = HSTRING::from(page.label());
-            SendMessageW(nav, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize)));
+            SendMessageW(
+                nav,
+                LB_ADDSTRING,
+                None,
+                Some(LPARAM(label.as_ptr() as isize)),
+            );
         }
 
         let tab = WS_TABSTOP.0;
@@ -539,7 +677,14 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         b.button(t("prefs.sample"), ID_SAMPLE, BX, BW);
         b.next(40);
         b.label(t("prefs.volume"));
-        let volume = b.create(w!("msctls_trackbar32"), "", tab | TBS_AUTOTICKS, none, 0, (FX - 8, b.y - 2, SIDE_W + 16, 32));
+        let volume = b.create(
+            w!("msctls_trackbar32"),
+            "",
+            tab | TBS_AUTOTICKS,
+            none,
+            0,
+            (FX - 8, b.y - 2, SIDE_W + 16, 32),
+        );
         b.next(44);
         let auto_language = b.checkbox(t("settings.auto_language"), 0);
         b.section(t("prefs.ai_voices_head"));
@@ -576,7 +721,14 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
 
         // ── KI-Assistent ──
         b.page(Page::Ai);
-        let assistant = b.create(w!("BUTTON"), t("prefs.assistant"), tab | BS_AUTOCHECKBOX as u32, none, 0, (CX, b.y + 3, BX - CX - 16, 24));
+        let assistant = b.create(
+            w!("BUTTON"),
+            t("prefs.assistant"),
+            tab | BS_AUTOCHECKBOX as u32,
+            none,
+            0,
+            (CX, b.y + 3, BX - CX - 16, 24),
+        );
         b.button(t("prefs.setup_button"), ID_AI_SETUP, BX, BW);
         b.next(32);
         b.note(t("prefs.setup_note"), CX, CW, 1);
@@ -611,10 +763,23 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         b.note(t("settings.click_field_press_shortcut"), CX, CW, 1);
         b.next(36);
         let mut hotkeys = [HWND::default(); 5];
-        let labels = ["prefs.hk_read", "prefs.hk_pause", "prefs.hk_menu", "prefs.hk_ocr", "prefs.hk_dictate"];
+        let labels = [
+            "prefs.hk_read",
+            "prefs.hk_pause",
+            "prefs.hk_menu",
+            "prefs.hk_ocr",
+            "prefs.hk_dictate",
+        ];
         for (slot, key) in hotkeys.iter_mut().zip(labels) {
             b.label_until(t(key), BX - 80);
-            *slot = b.create(w!("msctls_hotkey32"), "", tab, none, 0, (BX - 80, b.y, BW + 80, FIELD_H));
+            *slot = b.create(
+                w!("msctls_hotkey32"),
+                "",
+                tab,
+                none,
+                0,
+                (BX - 80, b.y, BW + 80, FIELD_H),
+            );
             b.next(40);
         }
         b.label_until(t("prefs.mouse"), BX - 80);
@@ -672,16 +837,31 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         )
         .unwrap_or_default();
         for button in [save, cancel] {
-            SendMessageW(button, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            SendMessageW(
+                button,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(1)),
+            );
         }
 
         LOOK.with(|l| {
             if let Some(look) = l.borrow_mut().as_mut() {
                 for (title, _) in &b.titles {
-                    SendMessageW(*title, WM_SETFONT, Some(WPARAM(look.title.0 as usize)), Some(LPARAM(1)));
+                    SendMessageW(
+                        *title,
+                        WM_SETFONT,
+                        Some(WPARAM(look.title.0 as usize)),
+                        Some(LPARAM(1)),
+                    );
                 }
                 for heading in &b.headings {
-                    SendMessageW(*heading, WM_SETFONT, Some(WPARAM(look.heading.0 as usize)), Some(LPARAM(1)));
+                    SendMessageW(
+                        *heading,
+                        WM_SETFONT,
+                        Some(WPARAM(look.heading.0 as usize)),
+                        Some(LPARAM(1)),
+                    );
                 }
                 look.pages = std::mem::take(&mut b.pages);
                 look.muted = std::mem::take(&mut b.muted);
@@ -690,9 +870,39 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         });
 
         let c = Controls {
-            window, nav, voice, rate, volume, auto_language, clean, edges, edges_ai, microphone, dict_model, fillers, auto_correct,
-            correction, custom, history_note, assistant, kind, url, key, model, models, test, status, hotkeys, mouse, language,
-            theme, autostart, pill, remember, update, proxy,
+            window,
+            nav,
+            voice,
+            rate,
+            volume,
+            auto_language,
+            clean,
+            edges,
+            edges_ai,
+            microphone,
+            dict_model,
+            fillers,
+            auto_correct,
+            correction,
+            custom,
+            history_note,
+            assistant,
+            kind,
+            url,
+            key,
+            model,
+            models,
+            test,
+            status,
+            hotkeys,
+            mouse,
+            language,
+            theme,
+            autostart,
+            pill,
+            remember,
+            update,
+            proxy,
         };
         fill(&c, &values, &voices);
         CONTROLS.with(|cell| cell.set(Some(c)));
@@ -709,12 +919,20 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
 /// Eine Schrift wie `base`, um `scale` größer, mit Strichstärke `weight` und ggf. anderer Familie.
 unsafe fn derived_font(base: HFONT, scale: f32, weight: i32, face: Option<&str>) -> HFONT {
     let mut logfont = LOGFONTW::default();
-    GetObjectW(base.into(), std::mem::size_of::<LOGFONTW>() as i32, Some(&mut logfont as *mut _ as *mut _));
+    GetObjectW(
+        base.into(),
+        std::mem::size_of::<LOGFONTW>() as i32,
+        Some(&mut logfont as *mut _ as *mut _),
+    );
     logfont.lfHeight = (logfont.lfHeight as f32 * scale).round() as i32;
     logfont.lfWeight = weight;
     if let Some(face) = face {
         logfont.lfFaceName = [0; 32];
-        for (slot, unit) in logfont.lfFaceName.iter_mut().zip(face.encode_utf16().take(31)) {
+        for (slot, unit) in logfont
+            .lfFaceName
+            .iter_mut()
+            .zip(face.encode_utf16().take(31))
+        {
             *slot = unit;
         }
     }
@@ -723,7 +941,9 @@ unsafe fn derived_font(base: HFONT, scale: f32, weight: i32, face: Option<&str>)
 
 /// Wechselt die sichtbare Seite.
 pub fn show_page(page: Page) {
-    let Some(c) = CONTROLS.with(|cell| cell.get()) else { return };
+    let Some(c) = CONTROLS.with(|cell| cell.get()) else {
+        return;
+    };
     let index = page.index();
     unsafe {
         SendMessageW(c.nav, LB_SETCURSEL, Some(WPARAM(index)), None);
@@ -747,8 +967,18 @@ unsafe fn fill_voices(c: &Controls, items: &[(usize, String)], selected: Option<
     SendMessageW(c.voice, CB_RESETCONTENT, None, None);
     for (row, (index, label)) in items.iter().enumerate() {
         let label = HSTRING::from(label.as_str());
-        SendMessageW(c.voice, CB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize)));
-        SendMessageW(c.voice, CB_SETITEMDATA, Some(WPARAM(row)), Some(LPARAM(*index as isize)));
+        SendMessageW(
+            c.voice,
+            CB_ADDSTRING,
+            None,
+            Some(LPARAM(label.as_ptr() as isize)),
+        );
+        SendMessageW(
+            c.voice,
+            CB_SETITEMDATA,
+            Some(WPARAM(row)),
+            Some(LPARAM(*index as isize)),
+        );
         if Some(*index) == selected {
             SendMessageW(c.voice, CB_SETCURSEL, Some(WPARAM(row)), None);
         }
@@ -765,8 +995,13 @@ pub fn set_voices(items: &[(usize, String)], selected: Option<usize>) {
 
 /// Nach dem Einrichtungsassistenten: dessen Anbieter in die Felder übernehmen.
 pub fn set_provider(provider: &Provider) {
-    let Some(c) = CONTROLS.with(|cell| cell.get()) else { return };
-    let index = Kind::ALL.iter().position(|k| *k == provider.kind).unwrap_or(0);
+    let Some(c) = CONTROLS.with(|cell| cell.get()) else {
+        return;
+    };
+    let index = Kind::ALL
+        .iter()
+        .position(|k| *k == provider.kind)
+        .unwrap_or(0);
     unsafe {
         SendMessageW(c.kind, CB_SETCURSEL, Some(WPARAM(index)), None);
     }
@@ -790,17 +1025,28 @@ pub fn refresh_dictation() {
 }
 
 fn dict_model_text() -> String {
-    let Some(model) = crate::dictation::best_installed() else { return t("prefs.model_none").to_string() };
+    let Some(model) = crate::dictation::best_installed() else {
+        return t("prefs.model_none").to_string();
+    };
     // Dieselben Namen wie in „Modelle verwalten“, z. B. „Sehr genau – braucht …“ → „Sehr genau“.
     let description = i18n::lookup(&format!("dict.model.{}", model.key)).unwrap_or(model.key);
     let name = description.split(" – ").next().unwrap_or(description);
     t("prefs.model_installed").replace("{}", &format!("{name} ({})", model.key))
 }
 
-unsafe fn add_items(combo: HWND, labels: impl IntoIterator<Item = impl AsRef<str>>, selected: usize) {
+unsafe fn add_items(
+    combo: HWND,
+    labels: impl IntoIterator<Item = impl AsRef<str>>,
+    selected: usize,
+) {
     for label in labels {
         let label = HSTRING::from(label.as_ref());
-        SendMessageW(combo, CB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize)));
+        SendMessageW(
+            combo,
+            CB_ADDSTRING,
+            None,
+            Some(LPARAM(label.as_ptr() as isize)),
+        );
     }
     SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(selected)), None);
 }
@@ -816,11 +1062,26 @@ unsafe fn checked(control: HWND) -> bool {
 unsafe fn fill(c: &Controls, values: &Values, voices: &Voices) {
     // Vorlesen
     fill_voices(c, &voices.items, voices.selected);
-    SendMessageW(c.voice, CB_SETDROPPEDWIDTH, Some(WPARAM(px(320) as usize)), None);
+    SendMessageW(
+        c.voice,
+        CB_SETDROPPEDWIDTH,
+        Some(WPARAM(px(320) as usize)),
+        None,
+    );
     add_items(c.rate, &voices.rates, voices.rate);
-    SendMessageW(c.volume, TBM_SETRANGE, Some(WPARAM(1)), Some(LPARAM(100 << 16)));
+    SendMessageW(
+        c.volume,
+        TBM_SETRANGE,
+        Some(WPARAM(1)),
+        Some(LPARAM(100 << 16)),
+    );
     SendMessageW(c.volume, TBM_SETTICFREQ, Some(WPARAM(10)), None);
-    SendMessageW(c.volume, TBM_SETPOS, Some(WPARAM(1)), Some(LPARAM(values.volume as isize)));
+    SendMessageW(
+        c.volume,
+        TBM_SETPOS,
+        Some(WPARAM(1)),
+        Some(LPARAM(values.volume as isize)),
+    );
     check(c.auto_language, values.auto_language);
     check(c.clean, values.clean_text);
     check(c.edges, values.skip_page_edges);
@@ -828,7 +1089,10 @@ unsafe fn fill(c: &Controls, values: &Values, voices: &Voices) {
 
     // Diktieren
     let microphones = crate::dictation::microphones();
-    let current = microphones.iter().position(|m| *m == values.microphone).map_or(0, |i| i + 1);
+    let current = microphones
+        .iter()
+        .position(|m| *m == values.microphone)
+        .map_or(0, |i| i + 1);
     let mut labels = vec![t("menu.microphone_default").to_string()];
     labels.extend(microphones);
     add_items(c.microphone, &labels, current);
@@ -837,45 +1101,83 @@ unsafe fn fill(c: &Controls, values: &Values, voices: &Voices) {
     check(c.auto_correct, values.dict_auto_correct);
     let mode = Correction::from_code(&values.correction_mode);
     let current = Correction::ALL.iter().position(|m| *m == mode).unwrap_or(0);
-    add_items(c.correction, Correction::ALL.iter().map(|m| correction_label(*m)), current);
+    add_items(
+        c.correction,
+        Correction::ALL.iter().map(|m| correction_label(*m)),
+        current,
+    );
 
     // KI
     check(c.assistant, values.assistant);
-    let index = Kind::ALL.iter().position(|k| *k == values.provider.kind).unwrap_or(0);
+    let index = Kind::ALL
+        .iter()
+        .position(|k| *k == values.provider.kind)
+        .unwrap_or(0);
     add_items(c.kind, Kind::ALL.iter().map(|k| kind_label(*k)), index);
     LAST_KIND.with(|l| l.set(index));
     update_ai_fields(c);
 
     // Tastenkürzel
-    let texts = [&values.hotkey_read, &values.hotkey_pause, &values.hotkey_menu, &values.hotkey_ocr, &values.hotkey_dictate];
+    let texts = [
+        &values.hotkey_read,
+        &values.hotkey_pause,
+        &values.hotkey_menu,
+        &values.hotkey_ocr,
+        &values.hotkey_dictate,
+    ];
     for (control, text) in c.hotkeys.iter().zip(texts) {
         // Ohne Zusatztaste wäre die Kombination ungültig; das Feld ergänzt dann Strg+Alt.
         let rules = LPARAM((HOTKEYF_CONTROL | HOTKEYF_ALT) as isize);
         SendMessageW(*control, HKM_SETRULES, Some(WPARAM(0x1 | 0x2)), Some(rules));
         if let Some((mods, vk)) = parse_hotkey(text).filter(|(mods, _)| mods & MOD_WIN == 0) {
             let mut flags = 0;
-            for (modifier, flag) in [(MOD_SHIFT, HOTKEYF_SHIFT), (MOD_CONTROL, HOTKEYF_CONTROL), (MOD_ALT, HOTKEYF_ALT)] {
+            for (modifier, flag) in [
+                (MOD_SHIFT, HOTKEYF_SHIFT),
+                (MOD_CONTROL, HOTKEYF_CONTROL),
+                (MOD_ALT, HOTKEYF_ALT),
+            ] {
                 if mods & modifier != 0 {
                     flags |= flag;
                 }
             }
-            SendMessageW(*control, HKM_SETHOTKEY, Some(WPARAM((vk | flags << 8) as usize)), None);
+            SendMessageW(
+                *control,
+                HKM_SETHOTKEY,
+                Some(WPARAM((vk | flags << 8) as usize)),
+                None,
+            );
         }
     }
     let current = parse_mouse_trigger(&values.mouse_menu);
-    let mut labels: Vec<String> = MOUSE_OPTIONS.iter().map(|(key, _)| t(key).to_string()).collect();
+    let mut labels: Vec<String> = MOUSE_OPTIONS
+        .iter()
+        .map(|(key, _)| t(key).to_string())
+        .collect();
     // Eine von Hand in die Datei geschriebene Kombination bleibt als eigener Eintrag wählbar.
-    let selected = MOUSE_OPTIONS.iter().position(|(_, value)| parse_mouse_trigger(value) == current).unwrap_or_else(|| {
-        labels.push(values.mouse_menu.clone());
-        MOUSE_OPTIONS.len()
-    });
+    let selected = MOUSE_OPTIONS
+        .iter()
+        .position(|(_, value)| parse_mouse_trigger(value) == current)
+        .unwrap_or_else(|| {
+            labels.push(values.mouse_menu.clone());
+            MOUSE_OPTIONS.len()
+        });
     add_items(c.mouse, &labels, selected);
 
     // Allgemein
     let options = language_options();
-    let current = options.iter().position(|(_, value)| *value == values.language).unwrap_or(0);
-    add_items(c.language, options.iter().map(|(label, _)| label.as_str()), current);
-    let current = theme::CHOICES.iter().position(|c| *c == values.theme).unwrap_or(0);
+    let current = options
+        .iter()
+        .position(|(_, value)| *value == values.language)
+        .unwrap_or(0);
+    add_items(
+        c.language,
+        options.iter().map(|(label, _)| label.as_str()),
+        current,
+    );
+    let current = theme::CHOICES
+        .iter()
+        .position(|c| *c == values.theme)
+        .unwrap_or(0);
     add_items(c.theme, THEME_LABELS.iter().map(|key| t(key)), current);
     check(c.autostart, values.autostart);
     check(c.pill, values.close_to_pill);
@@ -899,11 +1201,19 @@ fn set_text(control: HWND, value: &str) {
 
 fn selected_kind(c: &Controls) -> Kind {
     let row = unsafe { SendMessageW(c.kind, CB_GETCURSEL, None, None).0 };
-    Kind::ALL.get(row.max(0) as usize).copied().unwrap_or(Kind::None)
+    Kind::ALL
+        .get(row.max(0) as usize)
+        .copied()
+        .unwrap_or(Kind::None)
 }
 
 fn current_provider(c: &Controls) -> Provider {
-    Provider { kind: selected_kind(c), url: text(c.url), key: text(c.key), model: text(c.model) }
+    Provider {
+        kind: selected_kind(c),
+        url: text(c.url),
+        key: text(c.key),
+        model: text(c.model),
+    }
 }
 
 /// Felder je nach Anbieter freigeben und einen passenden Hinweis zeigen.
@@ -941,7 +1251,14 @@ fn run_in_background(c: &Controls, kind: usize) {
         set_text(c.status, t("aiset.need_url"));
         return;
     }
-    set_text(c.status, if kind == 0 { t("aiset.fetching") } else { t("aiset.testing") });
+    set_text(
+        c.status,
+        if kind == 0 {
+            t("aiset.fetching")
+        } else {
+            t("aiset.testing")
+        },
+    );
     unsafe {
         let _ = EnableWindow(c.models, false);
         let _ = EnableWindow(c.test, false);
@@ -951,10 +1268,19 @@ fn run_in_background(c: &Controls, kind: usize) {
         if kind == 0 {
             *MODELS.lock().unwrap() = Some(provider.models());
         } else {
-            *TEST.lock().unwrap() = Some(if provider.model.is_empty() { Err(t("aiset.need_model").to_string()) } else { provider.test() });
+            *TEST.lock().unwrap() = Some(if provider.model.is_empty() {
+                Err(t("aiset.need_model").to_string())
+            } else {
+                provider.test()
+            });
         }
         unsafe {
-            let _ = PostMessageW(Some(HWND(target as *mut _)), WM_RESULT, WPARAM(kind), LPARAM(0));
+            let _ = PostMessageW(
+                Some(HWND(target as *mut _)),
+                WM_RESULT,
+                WPARAM(kind),
+                LPARAM(0),
+            );
         }
     });
 }
@@ -975,7 +1301,10 @@ fn on_result(c: &Controls, kind: usize) {
                     add_items(c.model, &models, keep.unwrap_or(0));
                     SendMessageW(c.model, CB_SETEDITSEL, None, Some(LPARAM(0)));
                 }
-                set_text(c.status, &t("aiset.models_found").replace("{}", &models.len().to_string()));
+                set_text(
+                    c.status,
+                    &t("aiset.models_found").replace("{}", &models.len().to_string()),
+                );
             }
             Some(Ok(_)) => set_text(c.status, t("aiset.no_models")),
             Some(Err(error)) => set_text(c.status, &error),
@@ -995,7 +1324,8 @@ fn on_result(c: &Controls, kind: usize) {
 
 /// Schließt ohne Speichern und stellt die Stimme von vorher wieder her.
 unsafe fn cancel(hwnd: HWND) {
-    let changed = CONTROLS.with(|cell| cell.get()).map(|c| chosen_voice(&c)) != Some(VOICE_BEFORE.with(|b| b.get()));
+    let changed = CONTROLS.with(|cell| cell.get()).map(|c| chosen_voice(&c))
+        != Some(VOICE_BEFORE.with(|b| b.get()));
     let callbacks = CALLBACKS.with(|cell| cell.get());
     let _ = DestroyWindow(hwnd);
     if let (true, Some(callbacks)) = (changed, callbacks) {
@@ -1006,7 +1336,9 @@ unsafe fn cancel(hwnd: HWND) {
 
 unsafe fn chosen_voice(c: &Controls) -> (Option<usize>, usize) {
     let row = SendMessageW(c.voice, CB_GETCURSEL, None, None).0;
-    let voice = (row >= 0).then(|| SendMessageW(c.voice, CB_GETITEMDATA, Some(WPARAM(row as usize)), None).0 as usize);
+    let voice = (row >= 0).then(|| {
+        SendMessageW(c.voice, CB_GETITEMDATA, Some(WPARAM(row as usize)), None).0 as usize
+    });
     let rate = SendMessageW(c.rate, CB_GETCURSEL, None, None).0.max(0) as usize;
     (voice, rate)
 }
@@ -1018,10 +1350,18 @@ unsafe fn read_hotkey(control: HWND, original: &str) -> Result<String, ()> {
     if vk == 0 {
         // Kombinationen mit der Windows-Taste kann das Feld nicht anzeigen; die bleiben erhalten.
         let hidden = parse_hotkey(original).is_some_and(|(mods, _)| mods & MOD_WIN != 0);
-        return Ok(if hidden { original.to_string() } else { String::new() });
+        return Ok(if hidden {
+            original.to_string()
+        } else {
+            String::new()
+        });
     }
     let mut mods = 0;
-    for (modifier, flag) in [(MOD_SHIFT, HOTKEYF_SHIFT), (MOD_CONTROL, HOTKEYF_CONTROL), (MOD_ALT, HOTKEYF_ALT)] {
+    for (modifier, flag) in [
+        (MOD_SHIFT, HOTKEYF_SHIFT),
+        (MOD_CONTROL, HOTKEYF_CONTROL),
+        (MOD_ALT, HOTKEYF_ALT),
+    ] {
         if flags & flag != 0 {
             mods |= modifier;
         }
@@ -1035,8 +1375,16 @@ unsafe fn selection(combo: HWND) -> Option<usize> {
 }
 
 unsafe fn save(c: &Controls) {
-    let Some(original) = ORIGINAL.with(|cell| cell.borrow().clone()) else { return };
-    let originals = [&original.hotkey_read, &original.hotkey_pause, &original.hotkey_menu, &original.hotkey_ocr, &original.hotkey_dictate];
+    let Some(original) = ORIGINAL.with(|cell| cell.borrow().clone()) else {
+        return;
+    };
+    let originals = [
+        &original.hotkey_read,
+        &original.hotkey_pause,
+        &original.hotkey_menu,
+        &original.hotkey_ocr,
+        &original.hotkey_dictate,
+    ];
     let mut hotkeys = Vec::new();
     for (control, original) in c.hotkeys.iter().zip(originals) {
         match read_hotkey(*control, original) {
@@ -1044,7 +1392,12 @@ unsafe fn save(c: &Controls) {
             Err(()) => {
                 show_page(Page::Shortcuts);
                 let text = t("settings.key_not_supported_possible");
-                MessageBoxW(Some(c.window), &HSTRING::from(text), w!("Hedgie"), MB_ICONWARNING);
+                MessageBoxW(
+                    Some(c.window),
+                    &HSTRING::from(text),
+                    w!("Hedgie"),
+                    MB_ICONWARNING,
+                );
                 let _ = SetFocus(Some(*control));
                 return;
             }
@@ -1053,13 +1406,27 @@ unsafe fn save(c: &Controls) {
     let provider = current_provider(c);
     if provider.kind != Kind::None && (provider.url.is_empty() || provider.model.is_empty()) {
         show_page(Page::Ai);
-        set_text(c.status, if provider.url.is_empty() { t("aiset.need_url") } else { t("aiset.need_model") });
-        let _ = SetFocus(Some(if provider.url.is_empty() { c.url } else { c.model }));
+        set_text(
+            c.status,
+            if provider.url.is_empty() {
+                t("aiset.need_url")
+            } else {
+                t("aiset.need_model")
+            },
+        );
+        let _ = SetFocus(Some(if provider.url.is_empty() {
+            c.url
+        } else {
+            c.model
+        }));
         return;
     }
     let microphone = match selection(c.microphone) {
         Some(0) | None => String::new(),
-        Some(row) => crate::dictation::microphones().get(row - 1).cloned().unwrap_or_default(),
+        Some(row) => crate::dictation::microphones()
+            .get(row - 1)
+            .cloned()
+            .unwrap_or_default(),
     };
     let values = Values {
         volume: (SendMessageW(c.volume, TBM_GETPOS, None, None).0 as u32).min(100),
@@ -1088,7 +1455,9 @@ unsafe fn save(c: &Controls) {
         language: selection(c.language)
             .and_then(|row| language_options().get(row).map(|(_, value)| value.clone()))
             .unwrap_or(original.language.clone()),
-        theme: selection(c.theme).and_then(|row| theme::CHOICES.get(row)).map_or(original.theme.clone(), |v| v.to_string()),
+        theme: selection(c.theme)
+            .and_then(|row| theme::CHOICES.get(row))
+            .map_or(original.theme.clone(), |v| v.to_string()),
         autostart: checked(c.autostart),
         close_to_pill: checked(c.pill),
         remember_text: checked(c.remember),
@@ -1111,11 +1480,26 @@ unsafe fn paint(hwnd: HWND) {
     LOOK.with(|l| {
         if let Some(look) = l.borrow().as_ref() {
             let _ = FillRect(hdc, &client, look.white);
-            let side = RECT { left: 0, top: 0, right: px(NAV), bottom: client.bottom };
+            let side = RECT {
+                left: 0,
+                top: 0,
+                right: px(NAV),
+                bottom: client.bottom,
+            };
             let _ = FillRect(hdc, &side, look.sidebar);
-            let edge = RECT { left: px(NAV) - 1, top: 0, right: px(NAV), bottom: client.bottom };
+            let edge = RECT {
+                left: px(NAV) - 1,
+                top: 0,
+                right: px(NAV),
+                bottom: client.bottom,
+            };
             let _ = FillRect(hdc, &edge, look.line);
-            let rule = RECT { left: px(NAV), top: client.bottom - px(FOOTER), right: client.right, bottom: client.bottom - px(FOOTER) + 1 };
+            let rule = RECT {
+                left: px(NAV),
+                top: client.bottom - px(FOOTER),
+                right: client.right,
+                bottom: client.bottom - px(FOOTER) + 1,
+            };
             let _ = FillRect(hdc, &rule, look.line);
         }
     });
@@ -1124,21 +1508,48 @@ unsafe fn paint(hwnd: HWND) {
 
 /// Ein Eintrag der Seitenleiste: Symbol und Name, der gewählte hinterlegt und mit Akzentstrich.
 unsafe fn draw_nav_item(item: &DRAWITEMSTRUCT) {
-    let Some(page) = Page::ALL.get(item.itemID as usize).copied() else { return };
+    let Some(page) = Page::ALL.get(item.itemID as usize).copied() else {
+        return;
+    };
     let hdc: HDC = item.hDC;
     let rect = item.rcItem;
     let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
     LOOK.with(|l| {
-        let Some(look) = l.borrow().as_ref().map(|look| (look.sidebar, look.selected, look.accent, look.font, look.heading, look.icons)) else { return };
+        let Some(look) = l.borrow().as_ref().map(|look| {
+            (
+                look.sidebar,
+                look.selected,
+                look.accent,
+                look.font,
+                look.heading,
+                look.icons,
+            )
+        }) else {
+            return;
+        };
         let (sidebar, highlight, accent, font, bold, icons) = look;
         let _ = FillRect(hdc, &rect, sidebar);
         if selected {
             let inset = px(2);
-            let region = CreateRoundRectRgn(rect.left + inset, rect.top + inset, rect.right - inset + 1, rect.bottom - inset + 1, px(8), px(8));
+            let region = CreateRoundRectRgn(
+                rect.left + inset,
+                rect.top + inset,
+                rect.right - inset + 1,
+                rect.bottom - inset + 1,
+                px(8),
+                px(8),
+            );
             let _ = FillRgn(hdc, region, highlight);
             let _ = DeleteObject(region.into());
             let mid = (rect.top + rect.bottom) / 2;
-            let bar = CreateRoundRectRgn(rect.left + inset, mid - px(8), rect.left + inset + px(3) + 1, mid + px(8) + 1, px(3), px(3));
+            let bar = CreateRoundRectRgn(
+                rect.left + inset,
+                mid - px(8),
+                rect.left + inset + px(3) + 1,
+                mid + px(8) + 1,
+                px(3),
+                px(3),
+            );
             let _ = FillRgn(hdc, bar, accent);
             let _ = DeleteObject(bar.into());
         }
@@ -1146,12 +1557,32 @@ unsafe fn draw_nav_item(item: &DRAWITEMSTRUCT) {
         let _ = SetTextColor(hdc, TEXT);
         let old = SelectObject(hdc, icons.into());
         let mut icon: Vec<u16> = page.icon().encode_utf16(&mut [0; 2]).to_vec();
-        let mut area = RECT { left: rect.left + px(14), top: rect.top, right: rect.left + px(40), bottom: rect.bottom };
-        DrawTextW(hdc, &mut icon, &mut area, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+        let mut area = RECT {
+            left: rect.left + px(14),
+            top: rect.top,
+            right: rect.left + px(40),
+            bottom: rect.bottom,
+        };
+        DrawTextW(
+            hdc,
+            &mut icon,
+            &mut area,
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX,
+        );
         SelectObject(hdc, if selected { bold } else { font }.into());
         let mut label: Vec<u16> = page.label().encode_utf16().collect();
-        let mut area = RECT { left: rect.left + px(46), top: rect.top, right: rect.right - px(8), bottom: rect.bottom };
-        DrawTextW(hdc, &mut label, &mut area, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+        let mut area = RECT {
+            left: rect.left + px(46),
+            top: rect.top,
+            right: rect.right - px(8),
+            bottom: rect.bottom,
+        };
+        DrawTextW(
+            hdc,
+            &mut label,
+            &mut area,
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX,
+        );
         SelectObject(hdc, old);
     });
 }
@@ -1161,7 +1592,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     unsafe {
         match msg {
             WM_COMMAND => {
-                let (id, code) = ((wparam.0 & 0xffff) as u32, ((wparam.0 >> 16) & 0xffff) as u32);
+                let (id, code) = (
+                    (wparam.0 & 0xffff) as u32,
+                    ((wparam.0 >> 16) & 0xffff) as u32,
+                );
                 let callbacks = CALLBACKS.with(|cell| cell.get());
                 let Some(c) = controls else { return LRESULT(0) };
                 match (id, code) {
@@ -1224,7 +1658,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             SetBkColor(hdc, SIDEBAR);
                             return look.sidebar;
                         }
-                        let _ = SetTextColor(hdc, if look.muted.contains(&control) { MUTED } else { TEXT });
+                        let _ = SetTextColor(
+                            hdc,
+                            if look.muted.contains(&control) {
+                                MUTED
+                            } else {
+                                TEXT
+                            },
+                        );
                         SetBkColor(hdc, WHITE);
                         look.white
                     })
@@ -1241,7 +1682,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     for font in [look.font, look.title, look.heading, look.icons] {
                         let _ = DeleteObject(font.into());
                     }
-                    for brush in [look.white, look.sidebar, look.selected, look.line, look.accent] {
+                    for brush in [
+                        look.white,
+                        look.sidebar,
+                        look.selected,
+                        look.line,
+                        look.accent,
+                    ] {
                         let _ = DeleteObject(brush.into());
                     }
                 }

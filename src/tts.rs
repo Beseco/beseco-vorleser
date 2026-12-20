@@ -7,13 +7,13 @@ use windows::Win32::Globalization::{
     GetLocaleInfoEx, LCIDToLocaleName, LOCALE_SENGLISHDISPLAYNAME, LOCALE_SLOCALIZEDDISPLAYNAME,
     LOCALE_SNATIVEDISPLAYNAME,
 };
-use windows::Win32::Media::Speech::{
-    ISpMMSysAudio, ISpObjectToken, ISpObjectTokenCategory, ISpVoice, ISpeechFileStream, SSFMCreateForWrite,
-    SpFileStream, SpMMAudioOut, SpObjectTokenCategory, SpVoice,
-    SPEI_END_INPUT_STREAM, SPEI_RESERVED1, SPEI_RESERVED2, SPEI_WORD_BOUNDARY, SPEVENT, SPF_ASYNC, SPF_IS_NOT_XML,
-    SPF_PURGEBEFORESPEAK, SPVOICESTATUS,
-};
 use windows::Win32::Media::Audio::WAVE_MAPPER;
+use windows::Win32::Media::Speech::{
+    ISpMMSysAudio, ISpObjectToken, ISpObjectTokenCategory, ISpVoice, ISpeechFileStream,
+    SSFMCreateForWrite, SpFileStream, SpMMAudioOut, SpObjectTokenCategory, SpVoice,
+    SPEI_END_INPUT_STREAM, SPEI_RESERVED1, SPEI_RESERVED2, SPEI_WORD_BOUNDARY, SPEVENT, SPF_ASYNC,
+    SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SPVOICESTATUS,
+};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 
 use crate::i18n::t;
@@ -96,7 +96,8 @@ impl Tts {
                 id: format!("{PIPER_PREFIX}{}", voice.key),
                 name: format!("{} ({suffix})", voice.name),
                 lang_id: voice.lang_id,
-                language: language_name(voice.lang_id).unwrap_or_else(|| t("voice.other_language").to_string()),
+                language: language_name(voice.lang_id)
+                    .unwrap_or_else(|| t("voice.other_language").to_string()),
                 token: None,
             });
         }
@@ -119,14 +120,17 @@ impl Tts {
     pub fn notify_window(&mut self, hwnd: HWND, msg: u32) -> Result<()> {
         self.notify = (hwnd.0 as isize, msg);
         unsafe {
-            self.voice.SetNotifyWindowMessage(hwnd, msg, WPARAM(0), LPARAM(0))?;
+            self.voice
+                .SetNotifyWindowMessage(hwnd, msg, WPARAM(0), LPARAM(0))?;
             self.voice.SetInterest(INTEREST, INTEREST)
         }
     }
 
     /// Gibt `false` zurück, wenn die Stimme nicht (mehr) vorhanden oder nicht nutzbar ist.
     pub fn set_voice(&mut self, id: &str) -> bool {
-        let Some(voice) = self.voices.iter().find(|v| v.id == id) else { return false };
+        let Some(voice) = self.voices.iter().find(|v| v.id == id) else {
+            return false;
+        };
         match &voice.token {
             Some(token) => {
                 let ok = unsafe { self.voice.SetVoice(token).is_ok() };
@@ -146,7 +150,13 @@ impl Tts {
         if let Some(voice) = self.piper {
             return Some(format!("{PIPER_PREFIX}{}", voice.key));
         }
-        unsafe { self.voice.GetVoice().and_then(|t| t.GetId()).ok().map(take_string) }
+        unsafe {
+            self.voice
+                .GetVoice()
+                .and_then(|t| t.GetId())
+                .ok()
+                .map(take_string)
+        }
     }
 
     /// Gilt bei KI-Stimmen ab dem nächsten Vorlesen.
@@ -174,7 +184,14 @@ impl Tts {
         if let Some(voice) = self.piper {
             self.stop();
             let (hwnd, msg) = self.notify;
-            self.session = Some(piper::Session::start(voice.key, text, self.rate, self.volume, HWND(hwnd as *mut _), msg));
+            self.session = Some(piper::Session::start(
+                voice.key,
+                text,
+                self.rate,
+                self.volume,
+                HWND(hwnd as *mut _),
+                msg,
+            ));
             return Ok(());
         }
         // Die alte Ausgabe vollständig beenden, sonst kämen ihre restlichen Ereignisse (bis hin
@@ -189,7 +206,10 @@ impl Tts {
         let text = HSTRING::from(text);
         let flags = (SPF_ASYNC.0 | SPF_PURGEBEFORESPEAK.0 | SPF_IS_NOT_XML.0) as u32;
         let mut stream = 0;
-        unsafe { self.voice.Speak(PCWSTR(text.as_ptr()), flags, Some(&mut stream))? };
+        unsafe {
+            self.voice
+                .Speak(PCWSTR(text.as_ptr()), flags, Some(&mut stream))?
+        };
         self.stream = stream;
         self.unpause();
         Ok(())
@@ -220,7 +240,9 @@ impl Tts {
         self.unpause();
         // Synchron abbrechen und liegengebliebene Ereignisse verwerfen.
         unsafe {
-            let _ = self.voice.Speak(PCWSTR::null(), SPF_PURGEBEFORESPEAK.0 as u32, None);
+            let _ = self
+                .voice
+                .Speak(PCWSTR::null(), SPF_PURGEBEFORESPEAK.0 as u32, None);
             let mut event = SPEVENT::default();
             let mut fetched = 0;
             while self.voice.GetEvents(1, &mut event, &mut fetched).is_ok() && fetched > 0 {}
@@ -232,12 +254,17 @@ impl Tts {
     pub fn poll(&mut self) -> Progress {
         if let Some(session) = &self.session {
             let progress = session.poll();
-            let finished = progress.finished.map(|result| result.map_err(|e| Error::new(E_FAIL, e)));
+            let finished = progress
+                .finished
+                .map(|result| result.map_err(|e| Error::new(E_FAIL, e)));
             if finished.is_some() {
                 self.session = None;
             }
             // Bei KI-Stimmen wird der ganze Satz markiert.
-            return Progress { word: progress.sentence, finished };
+            return Progress {
+                word: progress.sentence,
+                finished,
+            };
         }
         let mut finished = false;
         let mut word = None;
@@ -259,7 +286,10 @@ impl Tts {
             }
         }
         if !finished {
-            return Progress { word, finished: None };
+            return Progress {
+                word,
+                finished: None,
+            };
         }
         self.stream = 0;
         let mut status = SPVOICESTATUS::default();
@@ -268,7 +298,10 @@ impl Tts {
                 .GetStatus(&mut status, std::ptr::null_mut())
                 .and_then(|()| status.hrLastResult.ok())
         };
-        Progress { word, finished: Some(result) }
+        Progress {
+            word,
+            finished: Some(result),
+        }
     }
 
     fn use_default_device(&mut self) {
@@ -301,7 +334,10 @@ impl Tts {
 /// Läuft synchron mit einer eigenen Stimme und ist für einen Hintergrund-Thread gedacht, auf dem
 /// COM bereits initialisiert ist; die laufende Ausgabe bleibt davon unberührt.
 pub fn save_wav(voice_id: Option<&str>, rate: i32, text: &str, path: &str) -> Result<()> {
-    if let Some(voice) = voice_id.and_then(|id| id.strip_prefix(PIPER_PREFIX)).and_then(piper::find) {
+    if let Some(voice) = voice_id
+        .and_then(|id| id.strip_prefix(PIPER_PREFIX))
+        .and_then(piper::find)
+    {
         return piper::save_wav(voice.key, rate, text, path).map_err(|e| Error::new(E_FAIL, e));
     }
     unsafe {
@@ -315,7 +351,11 @@ pub fn save_wav(voice_id: Option<&str>, rate: i32, text: &str, path: &str) -> Re
             for category in VOICE_CATEGORIES {
                 let _ = enumerate(category, &mut voices);
             }
-            if let Some(token) = voices.iter().find(|v| v.id == id).and_then(|v| v.token.as_ref()) {
+            if let Some(token) = voices
+                .iter()
+                .find(|v| v.id == id)
+                .and_then(|v| v.token.as_ref())
+            {
                 writer.SetVoice(token)?;
             }
         }
@@ -337,17 +377,29 @@ fn enumerate(category_id: &str, out: &mut Vec<Voice>) -> Result<()> {
         tokens.GetCount(&mut count)?;
         for i in 0..count {
             let token = tokens.Item(i)?;
-            let Ok(id) = token.GetId().map(take_string) else { continue };
+            let Ok(id) = token.GetId().map(take_string) else {
+                continue;
+            };
             // Der Standardwert des Tokens ist der Anzeigename.
-            let name = token.GetStringValue(PCWSTR::null()).map(take_string).unwrap_or_else(|_| id.clone());
+            let name = token
+                .GetStringValue(PCWSTR::null())
+                .map(take_string)
+                .unwrap_or_else(|_| id.clone());
             // Online-Stimmen (z. B. über den NaturalVoiceSAPIAdapter) brechen je nach Netz und Dienst
             // ab und schicken den Text an einen fremden Anbieter; Vorleser bietet sie nicht an.
             if is_online(&name) {
                 continue;
             }
             let lang_id = language_id(&token).unwrap_or(0);
-            let language = language_name(lang_id).unwrap_or_else(|| t("voice.other_language").to_string());
-            out.push(Voice { id, name, lang_id, language, token: Some(token) });
+            let language =
+                language_name(lang_id).unwrap_or_else(|| t("voice.other_language").to_string());
+            out.push(Voice {
+                id,
+                name,
+                lang_id,
+                language,
+                token: Some(token),
+            });
         }
     }
     Ok(())
@@ -416,12 +468,22 @@ mod tests {
         assert!(!tts.voices().is_empty(), "keine Stimmen gefunden");
         unsafe { tts.voice.SetVolume(0).unwrap() };
         let mut usable = 0;
-        let voices: Vec<(String, String, String)> =
-            tts.voices().iter().map(|v| (v.id.clone(), v.name.clone(), v.language.clone())).collect();
+        let voices: Vec<(String, String, String)> = tts
+            .voices()
+            .iter()
+            .map(|v| (v.id.clone(), v.name.clone(), v.language.clone()))
+            .collect();
         for (id, name, language) in voices {
             let ok = tts.set_voice(&id)
-                && unsafe { tts.voice.Speak(&HSTRING::from("Test"), SPF_IS_NOT_XML.0 as u32, None).is_ok() };
-            println!("{}  {language} | {name}  [{id}]", if ok { "OK    " } else { "FEHLER" });
+                && unsafe {
+                    tts.voice
+                        .Speak(&HSTRING::from("Test"), SPF_IS_NOT_XML.0 as u32, None)
+                        .is_ok()
+                };
+            println!(
+                "{}  {language} | {name}  [{id}]",
+                if ok { "OK    " } else { "FEHLER" }
+            );
             usable += ok as usize;
         }
         assert!(usable > 0, "keine Stimme nutzbar");
@@ -436,7 +498,11 @@ mod tests {
         let tts = Tts::new().expect("SAPI nicht verfügbar");
         let mut groups = std::collections::BTreeMap::new();
         for v in tts.voices() {
-            assert!(v.lang_id == 0 || v.language != crate::i18n::t("voice.other_language"), "kein Sprachname für {}", v.name);
+            assert!(
+                v.lang_id == 0 || v.language != crate::i18n::t("voice.other_language"),
+                "kein Sprachname für {}",
+                v.name
+            );
             *groups.entry(v.language.as_str()).or_insert(0) += 1;
         }
         println!("{groups:?}");
@@ -448,7 +514,11 @@ mod tests {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
         let tts = Tts::new().expect("SAPI nicht verfügbar");
-        let local = tts.voices().iter().find(|v| v.token.is_some()).map(|v| v.id.as_str());
+        let local = tts
+            .voices()
+            .iter()
+            .find(|v| v.token.is_some())
+            .map(|v| v.id.as_str());
         let path = std::env::temp_dir().join("vorleser_test.wav");
         // Wie im Programm auf einem eigenen Thread.
         let id = local.map(str::to_string);
@@ -457,14 +527,24 @@ mod tests {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             }
-            save_wav(id.as_deref(), 2, "Dies ist ein Test.", target.to_str().unwrap()).unwrap();
+            save_wav(
+                id.as_deref(),
+                2,
+                "Dies ist ein Test.",
+                target.to_str().unwrap(),
+            )
+            .unwrap();
         })
         .join()
         .unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(&bytes[..4], b"RIFF");
-        assert!(bytes.len() > 10_000, "Datei enthält kaum Audio: {} Bytes", bytes.len());
+        assert!(
+            bytes.len() > 10_000,
+            "Datei enthält kaum Audio: {} Bytes",
+            bytes.len()
+        );
     }
 
     /// Das Ende der Ausgabe muss als Ereignis ankommen, sonst bleibt das Programm auf "liest vor".
@@ -479,7 +559,11 @@ mod tests {
             tts.voice.SetInterest(INTEREST, INTEREST).unwrap();
         }
         // Eine lokale Stimme, damit der Test nicht vom Netz abhängt.
-        let local = tts.voices().iter().find(|v| v.token.is_some()).map(|v| v.id.clone());
+        let local = tts
+            .voices()
+            .iter()
+            .find(|v| v.token.is_some())
+            .map(|v| v.id.clone());
         if let Some(id) = local {
             assert!(tts.set_voice(&id));
         }
@@ -507,11 +591,19 @@ mod tests {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
         let mut tts = Tts::new().expect("SAPI nicht verfügbar");
-        if let Some(id) = tts.voices().iter().find(|v| v.token.is_some()).map(|v| v.id.clone()) {
+        if let Some(id) = tts
+            .voices()
+            .iter()
+            .find(|v| v.token.is_some())
+            .map(|v| v.id.clone())
+        {
             assert!(tts.set_voice(&id));
         }
         tts.set_volume(15);
-        tts.speak("Dies ist ein Test der Ausgabe auf dem Standardgerät. Er dauert ein paar Sekunden.").unwrap();
+        tts.speak(
+            "Dies ist ein Test der Ausgabe auf dem Standardgerät. Er dauert ein paar Sekunden.",
+        )
+        .unwrap();
         unsafe { tts.voice.WaitUntilDone(20000).unwrap() };
     }
 
@@ -535,7 +627,8 @@ mod tests {
             .collect();
         for (id, name) in ids {
             tts.set_voice(&id);
-            tts.speak("Das ist ein kurzer Test mit sieben Wörtern.").unwrap();
+            tts.speak("Das ist ein kurzer Test mit sieben Wörtern.")
+                .unwrap();
             let mut words = Vec::new();
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(50));
