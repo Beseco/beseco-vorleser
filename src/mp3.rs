@@ -52,8 +52,15 @@ fn read_wav(bytes: &[u8]) -> Option<Pcm> {
     if !(tag == 1 || tag == 0xFFFE) || bits != 16 || channels == 0 || rate == 0 {
         return None;
     }
-    let samples = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-    Some(Pcm { channels, rate, samples })
+    let samples = data
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .collect();
+    Some(Pcm {
+        channels,
+        rate,
+        samples,
+    })
 }
 
 /// Rechnet auf `target` Hz um (lineare Interpolation; für Sprache unhörbar).
@@ -95,6 +102,71 @@ pub fn wav_to_mp3(wav: &Path, mp3: &str) -> Result<(), String> {
         let _ = MFShutdown();
         result.map_err(|e| e.message())
     }
+}
+
+/// Textfeld eines ID3v2.3-Kopfes, UTF-16 mit Kennung.
+fn text_frame(id: &[u8; 4], text: &str) -> Vec<u8> {
+    let mut body = vec![1u8, 0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        body.extend(unit.to_le_bytes());
+    }
+    let mut frame = id.to_vec();
+    frame.extend((body.len() as u32).to_be_bytes());
+    frame.extend([0, 0]);
+    frame.extend(body);
+    frame
+}
+
+/// ID3v2.3-Kopf mit Titel, Album (leer = keins) und Titelnummer „n/gesamt“.
+pub fn id3_tag(title: &str, album: &str, track: usize, total: usize) -> Vec<u8> {
+    let mut frames = text_frame(b"TIT2", title);
+    if !album.is_empty() {
+        frames.extend(text_frame(b"TALB", album));
+    }
+    frames.extend(text_frame(b"TRCK", &format!("{track}/{total}")));
+    let size = frames.len() as u32;
+    let mut out = b"ID3".to_vec();
+    out.extend([3, 0, 0]);
+    // Die Größe steht „synchsafe“: 7 Bit je Byte.
+    out.extend([
+        (size >> 21) as u8 & 0x7F,
+        (size >> 14) as u8 & 0x7F,
+        (size >> 7) as u8 & 0x7F,
+        size as u8 & 0x7F,
+    ]);
+    out.extend(frames);
+    out
+}
+
+/// Setzt `tag` vor die MP3-Daten; ein vorhandener ID3v2-Kopf fällt weg.
+pub fn with_id3(mp3: &[u8], tag: &[u8]) -> Vec<u8> {
+    let body = match mp3 {
+        [b'I', b'D', b'3', _, _, flags, a, b, c, d, ..] => {
+            let size = ((*a as usize & 0x7F) << 21)
+                | ((*b as usize & 0x7F) << 14)
+                | ((*c as usize & 0x7F) << 7)
+                | (*d as usize & 0x7F);
+            let footer = if flags & 0x10 != 0 { 10 } else { 0 };
+            &mp3[(10 + size + footer).min(mp3.len())..]
+        }
+        _ => mp3,
+    };
+    let mut out = tag.to_vec();
+    out.extend_from_slice(body);
+    out
+}
+
+/// Schreibt Titel, Album und Titelnummer in eine MP3-Datei.
+pub fn tag_file(
+    path: &str,
+    title: &str,
+    album: &str,
+    track: usize,
+    total: usize,
+) -> Result<(), String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    std::fs::write(path, with_id3(&data, &id3_tag(title, album, track, total)))
+        .map_err(|e| e.to_string())
 }
 
 unsafe fn encode(samples: &[i16], channels: u32, path: &str) -> windows::core::Result<()> {
@@ -178,6 +250,42 @@ mod tests {
         assert!(read_wav(b"keine WAV-Datei").is_none());
     }
 
+    #[test]
+    fn writes_id3_tags() {
+        let tag = id3_tag("Kapitel 1 – Ü", "Buch", 1, 12);
+        assert_eq!(&tag[..6], b"ID3\x03\x00\x00");
+        let size = tag.len() - 10;
+        assert_eq!(tag[9] as usize | (tag[8] as usize) << 7, size);
+        // Titel als UTF-16 mit Kennung.
+        assert_eq!(&tag[10..14], b"TIT2");
+        let title: Vec<u8> = "Kapitel 1 – Ü"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        assert_eq!(
+            u32::from_be_bytes(tag[14..18].try_into().unwrap()) as usize,
+            3 + title.len()
+        );
+        assert_eq!(&tag[20..23], &[1, 0xFF, 0xFE]);
+        assert_eq!(&tag[23..23 + title.len()], &title[..]);
+        let track: Vec<u8> = "1/12"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        assert!(tag.ends_with(&track));
+        assert!(tag.windows(4).any(|w| w == b"TALB"));
+        assert!(!id3_tag("x", "", 1, 1).windows(4).any(|w| w == b"TALB"));
+
+        // Ein vorhandener Kopf wird ersetzt, sonst kommt der neue davor.
+        let audio = [0xFF, 0xFB, 0x90, 0x00, 1, 2, 3];
+        let tagged = with_id3(&audio, &tag);
+        assert_eq!(&tagged[tag.len()..], &audio);
+        let other = id3_tag("Alt", "", 2, 2);
+        let retagged = with_id3(&with_id3(&audio, &other), &tag);
+        assert_eq!(retagged, tagged);
+        assert_eq!(with_id3(b"ID3", b"T"), b"TID3");
+    }
+
     /// Ganzer Weg wie im Programm: Windows-Stimme schreibt WAV, daraus wird MP3.
     #[test]
     fn sapi_voice_to_mp3() {
@@ -188,7 +296,13 @@ mod tests {
         let dir = std::env::temp_dir();
         let source = dir.join("vorleser_sapi_test.wav");
         let target = dir.join("vorleser_sapi_test.mp3");
-        crate::tts::save_wav(None, 0, "Das ist ein Test für den MP3-Export.", &source.to_string_lossy()).unwrap();
+        crate::tts::save_wav(
+            None,
+            0,
+            "Das ist ein Test für den MP3-Export.",
+            &source.to_string_lossy(),
+        )
+        .unwrap();
         let format = read_wav(&std::fs::read(&source).unwrap()).map(|p| (p.channels, p.rate));
         wav_to_mp3(&source, target.to_str().unwrap()).unwrap();
         let size = std::fs::metadata(&target).unwrap().len();
@@ -205,7 +319,9 @@ mod tests {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
-        let tone: Vec<i16> = (0..44_100).map(|i| ((i as f64 * 0.06).sin() * 8000.0) as i16).collect();
+        let tone: Vec<i16> = (0..44_100)
+            .map(|i| ((i as f64 * 0.06).sin() * 8000.0) as i16)
+            .collect();
         let dir = std::env::temp_dir();
         let source = dir.join("vorleser_mp3_test.wav");
         let target = dir.join("vorleser_mp3_test.mp3");
@@ -215,7 +331,11 @@ mod tests {
         let _ = std::fs::remove_file(&source);
         let _ = std::fs::remove_file(&target);
         // 2 s bei 96 kbit/s sind rund 24 KB; eine MP3-Datei beginnt mit ID3-Kopf oder Rahmen-Sync.
-        assert!(bytes.len() > 15_000 && bytes.len() < 40_000, "Größe {}", bytes.len());
+        assert!(
+            bytes.len() > 15_000 && bytes.len() < 40_000,
+            "Größe {}",
+            bytes.len()
+        );
         let frame_sync = bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0;
         assert!(bytes.starts_with(b"ID3") || frame_sync);
     }

@@ -138,7 +138,9 @@ impl Config {
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
                 continue;
             }
-            let Some((key, value)) = line.split_once('=') else { continue };
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
             let value = value.trim();
             match key.trim() {
                 "voice" => cfg.voice = value.to_string(),
@@ -319,8 +321,17 @@ pub fn format_hotkey(mods: u32, vk: u32) -> Option<String> {
         0x13 => "Pause".to_string(),
         _ => return None,
     };
-    let names = [(MOD_CONTROL, "Strg"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift"), (MOD_WIN, "Win")];
-    let mut parts: Vec<&str> = names.iter().filter(|(m, _)| mods & m != 0).map(|(_, n)| *n).collect();
+    let names = [
+        (MOD_CONTROL, "Strg"),
+        (MOD_ALT, "Alt"),
+        (MOD_SHIFT, "Shift"),
+        (MOD_WIN, "Win"),
+    ];
+    let mut parts: Vec<&str> = names
+        .iter()
+        .filter(|(m, _)| mods & m != 0)
+        .map(|(_, n)| *n)
+        .collect();
     if parts.is_empty() {
         return None;
     }
@@ -351,9 +362,18 @@ mod tests {
 
     #[test]
     fn hotkeys() {
-        assert_eq!(parse_hotkey("Strg+Alt+V"), Some((MOD_CONTROL | MOD_ALT, 0x56)));
-        assert_eq!(parse_hotkey("ctrl + shift + f9"), Some((MOD_CONTROL | MOD_SHIFT, 0x78)));
-        assert_eq!(parse_hotkey("Win+Alt+Leertaste"), Some((MOD_WIN | MOD_ALT, 0x20)));
+        assert_eq!(
+            parse_hotkey("Strg+Alt+V"),
+            Some((MOD_CONTROL | MOD_ALT, 0x56))
+        );
+        assert_eq!(
+            parse_hotkey("ctrl + shift + f9"),
+            Some((MOD_CONTROL | MOD_SHIFT, 0x78))
+        );
+        assert_eq!(
+            parse_hotkey("Win+Alt+Leertaste"),
+            Some((MOD_WIN | MOD_ALT, 0x20))
+        );
         assert_eq!(parse_hotkey("V"), None);
         assert_eq!(parse_hotkey("Strg+Alt"), None);
         assert_eq!(parse_hotkey("Strg+A+B"), None);
@@ -367,7 +387,10 @@ mod tests {
             let formatted = format_hotkey(mods, vk).unwrap();
             assert_eq!(parse_hotkey(&formatted), Some((mods, vk)));
         }
-        assert_eq!(format_hotkey(MOD_CONTROL | MOD_ALT, 0x56).as_deref(), Some("Strg+Alt+V"));
+        assert_eq!(
+            format_hotkey(MOD_CONTROL | MOD_ALT, 0x56).as_deref(),
+            Some("Strg+Alt+V")
+        );
         assert_eq!(format_hotkey(MOD_CONTROL, 0x0D), None);
         assert_eq!(format_hotkey(0, 0x41), None);
     }
@@ -375,7 +398,10 @@ mod tests {
     #[test]
     fn mouse_triggers() {
         assert_eq!(parse_mouse_trigger("Strg+Rechtsklick"), Some(MOD_CONTROL));
-        assert_eq!(parse_mouse_trigger("ctrl + shift + rightclick"), Some(MOD_CONTROL | MOD_SHIFT));
+        assert_eq!(
+            parse_mouse_trigger("ctrl + shift + rightclick"),
+            Some(MOD_CONTROL | MOD_SHIFT)
+        );
         assert_eq!(parse_mouse_trigger("Rechtsklick"), None);
         assert_eq!(parse_mouse_trigger("Strg"), None);
         assert_eq!(parse_mouse_trigger("Strg+V"), None);

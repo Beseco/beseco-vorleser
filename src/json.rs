@@ -44,10 +44,12 @@ impl Value {
 
     /// Folgt einem Pfad wie `["choices", "0", "message", "content"]`.
     pub fn path(&self, parts: &[&str]) -> Option<&Value> {
-        parts.iter().try_fold(self, |value, part| match part.parse::<usize>() {
-            Ok(i) if matches!(value, Value::Array(_)) => value.index(i),
-            _ => value.get(part),
-        })
+        parts
+            .iter()
+            .try_fold(self, |value, part| match part.parse::<usize>() {
+                Ok(i) if matches!(value, Value::Array(_)) => value.index(i),
+                _ => value.get(part),
+            })
     }
 }
 
@@ -71,7 +73,10 @@ pub fn string(text: &str) -> String {
 }
 
 pub fn parse(text: &str) -> Option<Value> {
-    let mut parser = Parser { chars: text.chars().collect(), pos: 0 };
+    let mut parser = Parser {
+        chars: text.chars().collect(),
+        pos: 0,
+    };
     let value = parser.value()?;
     parser.space();
     (parser.pos == parser.chars.len()).then_some(value)
@@ -95,7 +100,13 @@ impl Parser {
 
     fn literal(&mut self, word: &str, value: Value) -> Option<Value> {
         let end = self.pos + word.chars().count();
-        if self.chars.get(self.pos..end)?.iter().copied().eq(word.chars()) {
+        if self
+            .chars
+            .get(self.pos..end)?
+            .iter()
+            .copied()
+            .eq(word.chars())
+        {
             self.pos = end;
             Some(value)
         } else {
@@ -196,10 +207,14 @@ impl Parser {
                         'u' => {
                             let first = self.hex4()?;
                             // Zeichen außerhalb der BMP kommen als Paar von Ersatzzeichen.
-                            let code = if (0xD800..0xDC00).contains(&first) && self.chars.get(self.pos..self.pos + 2) == Some(&['\\', 'u']) {
+                            let code = if (0xD800..0xDC00).contains(&first)
+                                && self.chars.get(self.pos..self.pos + 2) == Some(&['\\', 'u'])
+                            {
                                 self.pos += 2;
                                 let second = self.hex4()?;
-                                0x10000 + ((first - 0xD800) << 10) + (second.wrapping_sub(0xDC00) & 0x3FF)
+                                0x10000
+                                    + ((first - 0xD800) << 10)
+                                    + (second.wrapping_sub(0xDC00) & 0x3FF)
                             } else {
                                 first
                             };
@@ -215,7 +230,10 @@ impl Parser {
 
     fn number(&mut self) -> Option<Value> {
         let start = self.pos;
-        while self.peek().is_some_and(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')) {
+        while self
+            .peek()
+            .is_some_and(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E'))
+        {
             self.pos += 1;
         }
         let text: String = self.chars[start..self.pos].iter().collect();
@@ -231,9 +249,14 @@ mod tests {
     fn parses_chat_answer() {
         let answer = r#"{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"Grüße \"aus\" Freising\n😀"}}],"usage":{"total_tokens":12}}"#;
         let value = parse(answer).unwrap();
-        let content = value.path(&["choices", "0", "message", "content"]).and_then(Value::as_str);
+        let content = value
+            .path(&["choices", "0", "message", "content"])
+            .and_then(Value::as_str);
         assert_eq!(content, Some("Grüße \"aus\" Freising\n😀"));
-        assert_eq!(value.path(&["usage", "total_tokens"]), Some(&Value::Number(12.0)));
+        assert_eq!(
+            value.path(&["usage", "total_tokens"]),
+            Some(&Value::Number(12.0))
+        );
         assert!(parse("{\"a\":").is_none());
         assert!(parse("[1, 2] x").is_none());
     }

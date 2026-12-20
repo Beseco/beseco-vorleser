@@ -10,8 +10,8 @@ use windows::Win32::Foundation::{HANDLE, HGLOBAL};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
-    SetClipboardData,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
 use windows::Win32::System::Memory::{
@@ -105,8 +105,14 @@ fn clipboard_dword(format: u32) -> Option<u32> {
 
 /// Legt `text` in die Zwischenablage (z. B. ein Diktat aus „Letzte Diktate“).
 pub fn set_clipboard_text(text: &str) -> bool {
-    let Some(_clipboard) = Clipboard::open() else { return false };
-    let bytes: Vec<u8> = text.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect();
+    let Some(_clipboard) = Clipboard::open() else {
+        return false;
+    };
+    let bytes: Vec<u8> = text
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
     unsafe {
         let _ = EmptyClipboard();
         put(CF_UNICODETEXT, &bytes);
@@ -159,7 +165,9 @@ fn snapshot() -> Option<Snapshot> {
             if !is_memory_format(format) {
                 continue;
             }
-            let Ok(handle) = GetClipboardData(format) else { continue };
+            let Ok(handle) = GetClipboardData(format) else {
+                continue;
+            };
             let global = HGLOBAL(handle.0);
             let size = GlobalSize(global);
             if size == 0 || total + size > SNAPSHOT_LIMIT {
@@ -178,7 +186,9 @@ fn snapshot() -> Option<Snapshot> {
 }
 
 fn restore(snapshot: &Snapshot) {
-    let Some(_clipboard) = Clipboard::open() else { return };
+    let Some(_clipboard) = Clipboard::open() else {
+        return;
+    };
     unsafe {
         let _ = EmptyClipboard();
         for (format, bytes) in &snapshot.0 {
@@ -190,14 +200,19 @@ fn restore(snapshot: &Snapshot) {
         let exclude = RegisterClipboardFormatW(&windows::core::HSTRING::from(EXCLUDE_FORMAT));
         if !snapshot.0.iter().any(|(format, _)| *format == exclude) {
             put(exclude, &[0; 4]);
-            put(RegisterClipboardFormatW(&windows::core::HSTRING::from(RESTORED_MARKER)), &[0; 4]);
+            put(
+                RegisterClipboardFormatW(&windows::core::HSTRING::from(RESTORED_MARKER)),
+                &[0; 4],
+            );
         }
     }
 }
 
 /// Legt `bytes` im Format `format` in die bereits geöffnete Zwischenablage.
 unsafe fn put(format: u32, bytes: &[u8]) {
-    let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { return };
+    let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else {
+        return;
+    };
     let ptr = GlobalLock(global) as *mut u8;
     if ptr.is_null() {
         return;
@@ -304,14 +319,23 @@ fn send_ctrl_c() {
             ki: KEYBDINPUT {
                 wVk: vk,
                 wScan: 0,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
         },
     };
     let c = VIRTUAL_KEY(b'C' as u16);
-    let inputs = [key(VK_CONTROL, false), key(c, false), key(c, true), key(VK_CONTROL, true)];
+    let inputs = [
+        key(VK_CONTROL, false),
+        key(c, false),
+        key(c, true),
+        key(VK_CONTROL, true),
+    ];
     unsafe {
         SendInput(&inputs, size_of::<INPUT>() as i32);
     }

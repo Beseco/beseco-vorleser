@@ -2,6 +2,15 @@
 
 Alle nennenswerten Änderungen an Hedgie (bis 0.5 „Vorleser“). Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## Unveröffentlicht
+
+- Neu: Läuft das Vordergrundfenster mit Administratorrechten, zeigt Hedgie jetzt einen Hinweis, statt still nichts zu tun (Windows blockiert dort Markierung und Diktat)
+- **Hörbuch-Modus:** Beim erneuten Öffnen einer Datei geht es an der zuletzt gelesenen Stelle weiter (für die letzten 50 Dateien, gespeichert in `%APPDATA%\Vorleser\lesestand.json`; abschaltbar zusammen mit „Text und Lesestand merken“)
+- Neu: Hedgie erkennt Kapitel – EPUB über das Inhaltsverzeichnis, DOCX/ODT an den Überschriften 1–3, HTML an h1–h3, PDF an den Lesezeichen. Das neue Menü **Gehe zu** listet sie; ein Klick springt hin, beim Vorlesen geht es dort weiter. Alt+Bild ab / Alt+Bild auf: nächstes bzw. voriges Kapitel
+- Neu: **Lesezeichen** mit Strg+D setzen, im Menü „Gehe zu“ anspringen oder alle entfernen (bis zu 20 je Datei, bleiben beim erneuten Öffnen erhalten)
+- Neu: **Kapitel einzeln als MP3 speichern** (Datei-Menü): je Kapitel eine Datei „Name - 01 - Kapiteltitel.mp3“ mit Titel, Album und Nummer als ID3-Tag
+- Dokumente ohne erkennbare Kapitel werden gelesen wie bisher
+
 ## 0.7.3 – 2026-12-10
 
 - Behoben: Windows-Stimmen lasen auf manchen PCs stumm vor. Die Markierung lief mit, aber es war nichts zu hören. Ursache war ein fest eingetragenes Ausgabegerät in den Windows-Spracheinstellungen, das Software wie Oculus auf ihr virtuelles Audiogerät setzt. Windows-Stimmen geben jetzt wie die KI-Stimmen immer auf dem Windows-Standardgerät aus

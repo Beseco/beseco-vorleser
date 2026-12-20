@@ -13,12 +13,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowTextLengthW, GetWindowTextW, LoadCursorW,
-    PostMessageW, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow,
-    BS_DEFPUSHBUTTON, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_PASSWORD, HMENU, IDC_ARROW, SW_HIDE, SW_SHOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT, WM_USER, WNDCLASSW,
-    WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_GROUP, WS_OVERLAPPED, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowTextLengthW, GetWindowTextW,
+    LoadCursorW, PostMessageW, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowTextW,
+    ShowWindow, BS_DEFPUSHBUTTON, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_PASSWORD, HMENU, IDC_ARROW,
+    SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
+    WM_SETFONT, WM_USER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT,
+    WS_GROUP, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use crate::ai::{Kind, Provider};
@@ -53,7 +53,12 @@ enum Choice {
     Without,
 }
 
-const CHOICES: [Choice; 4] = [Choice::ThisPc, Choice::Server, Choice::Cloud, Choice::Without];
+const CHOICES: [Choice; 4] = [
+    Choice::ThisPc,
+    Choice::Server,
+    Choice::Cloud,
+    Choice::Without,
+];
 
 #[derive(Clone, Copy)]
 struct Controls {
@@ -109,17 +114,25 @@ pub fn open(owner: Option<HWND>, current: &Provider, on_done: fn(Provider), on_a
         Rating::Slow => t("setup.local_slow"),
         Rating::NotRecommended => t("setup.local_not_recommended"),
     };
-    let model = t("setup.local_model").replacen("{}", suggestion.name, 1).replacen("{}", &gigabytes(suggestion.size_mb), 1);
+    let model = t("setup.local_model")
+        .replacen("{}", suggestion.name, 1)
+        .replacen("{}", &gigabytes(suggestion.size_mb), 1);
     let local_text = format!("{local_state} {model} {rating}");
     // Vorauswahl: was schon eingestellt ist, sonst dieser PC nur, wenn er dafür taugt.
     let initial = match current.kind {
         Kind::Ollama if is_local(&current.url) => Choice::ThisPc,
         Kind::Ollama => Choice::Server,
         Kind::OpenAi => Choice::Cloud,
-        Kind::None if hardware.local_llm() == Rating::Good || ollama::is_installed() => Choice::ThisPc,
+        Kind::None if hardware.local_llm() == Rating::Good || ollama::is_installed() => {
+            Choice::ThisPc
+        }
         Kind::None => Choice::Server,
     };
-    let server_url = if current.kind == Kind::Ollama && !is_local(&current.url) { current.url.as_str() } else { "" };
+    let server_url = if current.kind == Kind::Ollama && !is_local(&current.url) {
+        current.url.as_str()
+    } else {
+        ""
+    };
     let (cloud_url, cloud_key) = if current.kind == Kind::OpenAi {
         (current.url.as_str(), current.key.as_str())
     } else {
@@ -127,7 +140,9 @@ pub fn open(owner: Option<HWND>, current: &Provider, on_done: fn(Provider), on_a
     };
 
     unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else { return };
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
         let class = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
@@ -141,7 +156,12 @@ pub fn open(owner: Option<HWND>, current: &Provider, on_done: fn(Provider), on_a
         let dpi = GetDpiForSystem();
         let px = |value: i32| value * dpi as i32 / 96;
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
-        let mut frame = RECT { left: 0, top: 0, right: px(560), bottom: px(492) };
+        let mut frame = RECT {
+            left: 0,
+            top: 0,
+            right: px(560),
+            bottom: px(492),
+        };
         let _ = AdjustWindowRectExForDpi(&mut frame, style, false, WS_EX_CONTROLPARENT, dpi);
         let Ok(window) = CreateWindowExW(
             WS_EX_CONTROLPARENT,
@@ -160,7 +180,15 @@ pub fn open(owner: Option<HWND>, current: &Provider, on_done: fn(Provider), on_a
             return;
         };
         let font = message_font(window);
-        let child = |class: PCWSTR, text: &str, style: u32, ex: WINDOW_EX_STYLE, id: u32, x: i32, y: i32, width: i32, height: i32| {
+        let child = |class: PCWSTR,
+                     text: &str,
+                     style: u32,
+                     ex: WINDOW_EX_STYLE,
+                     id: u32,
+                     x: i32,
+                     y: i32,
+                     width: i32,
+                     height: i32| {
             let control = CreateWindowExW(
                 ex,
                 class,
@@ -176,44 +204,150 @@ pub fn open(owner: Option<HWND>, current: &Provider, on_done: fn(Provider), on_a
                 None,
             )
             .unwrap_or_default();
-            SendMessageW(control, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            SendMessageW(
+                control,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(1)),
+            );
             control
         };
         let cue = |control: HWND, text: &str| {
             let text = HSTRING::from(text);
-            SendMessageW(control, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(text.as_ptr() as isize)));
+            SendMessageW(
+                control,
+                EM_SETCUEBANNER,
+                Some(WPARAM(1)),
+                Some(LPARAM(text.as_ptr() as isize)),
+            );
         };
         let none = WINDOW_EX_STYLE(0);
         let tab = WS_TABSTOP.0;
         let radio = |i: usize, text: &str, y: i32, first: bool| {
             let group = if first { WS_GROUP.0 | tab } else { 0 };
-            child(w!("BUTTON"), text, BS_AUTORADIOBUTTON | group, none, ID_CHOICES[i], 16, y, 528, 24)
+            child(
+                w!("BUTTON"),
+                text,
+                BS_AUTORADIOBUTTON | group,
+                none,
+                ID_CHOICES[i],
+                16,
+                y,
+                528,
+                24,
+            )
         };
 
         child(w!("STATIC"), t("setup.intro"), 0, none, 0, 16, 12, 528, 40);
         let this_pc = radio(0, t("setup.this_pc"), 60, true);
         child(w!("STATIC"), &local_text, 0, none, 0, 36, 84, 508, 54);
         let server_choice = radio(1, t("setup.server"), 146, false);
-        let server = child(w!("EDIT"), server_url, tab | ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE, 0, 36, 172, 508, 26);
+        let server = child(
+            w!("EDIT"),
+            server_url,
+            tab | ES_AUTOHSCROLL as u32,
+            WS_EX_CLIENTEDGE,
+            0,
+            36,
+            172,
+            508,
+            26,
+        );
         cue(server, t("setup.server_hint"));
         let cloud_choice = radio(2, t("setup.cloud"), 210, false);
-        let cloud_url = child(w!("EDIT"), cloud_url, tab | ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE, 0, 36, 236, 508, 26);
-        let cloud_key =
-            child(w!("EDIT"), cloud_key, tab | (ES_AUTOHSCROLL | ES_PASSWORD) as u32, WS_EX_CLIENTEDGE, 0, 36, 268, 508, 26);
+        let cloud_url = child(
+            w!("EDIT"),
+            cloud_url,
+            tab | ES_AUTOHSCROLL as u32,
+            WS_EX_CLIENTEDGE,
+            0,
+            36,
+            236,
+            508,
+            26,
+        );
+        let cloud_key = child(
+            w!("EDIT"),
+            cloud_key,
+            tab | (ES_AUTOHSCROLL | ES_PASSWORD) as u32,
+            WS_EX_CLIENTEDGE,
+            0,
+            36,
+            268,
+            508,
+            26,
+        );
         cue(cloud_key, t("setup.cloud_key_hint"));
         let without = radio(3, t("setup.without"), 306, false);
-        let status = child(w!("STATIC"), t("setup.ready_hint"), 0, none, 0, 16, 344, 528, 58);
+        let status = child(
+            w!("STATIC"),
+            t("setup.ready_hint"),
+            0,
+            none,
+            0,
+            16,
+            344,
+            528,
+            58,
+        );
         let progress = child(w!("msctls_progress32"), "", 0, none, 0, 16, 406, 528, 16);
-        SendMessageW(progress, PBM_SETRANGE32, Some(WPARAM(0)), Some(LPARAM(1000)));
+        SendMessageW(
+            progress,
+            PBM_SETRANGE32,
+            Some(WPARAM(0)),
+            Some(LPARAM(1000)),
+        );
         let _ = ShowWindow(progress, SW_HIDE);
-        let advanced = child(w!("BUTTON"), t("setup.advanced"), tab, none, ID_ADVANCED, 16, 446, 190, 30);
-        let setup = child(w!("BUTTON"), t("setup.start"), tab | BS_DEFPUSHBUTTON as u32, none, ID_SETUP, 318, 446, 120, 30);
-        let cancel = child(w!("BUTTON"), t("settings.cancel"), tab, none, ID_CANCEL, 446, 446, 98, 30);
+        let advanced = child(
+            w!("BUTTON"),
+            t("setup.advanced"),
+            tab,
+            none,
+            ID_ADVANCED,
+            16,
+            446,
+            190,
+            30,
+        );
+        let setup = child(
+            w!("BUTTON"),
+            t("setup.start"),
+            tab | BS_DEFPUSHBUTTON as u32,
+            none,
+            ID_SETUP,
+            318,
+            446,
+            120,
+            30,
+        );
+        let cancel = child(
+            w!("BUTTON"),
+            t("settings.cancel"),
+            tab,
+            none,
+            ID_CANCEL,
+            446,
+            446,
+            98,
+            30,
+        );
 
         let choices = [this_pc, server_choice, cloud_choice, without];
         let index = CHOICES.iter().position(|c| *c == initial).unwrap_or(0);
         SendMessageW(choices[index], BM_SETCHECK, Some(WPARAM(1)), None);
-        let c = Controls { window, choices, server, cloud_url, cloud_key, status, progress, setup, cancel, advanced, font };
+        let c = Controls {
+            window,
+            choices,
+            server,
+            cloud_url,
+            cloud_key,
+            status,
+            progress,
+            setup,
+            cancel,
+            advanced,
+            font,
+        };
         CONTROLS.with(|cell| cell.set(Some(c)));
         ON_DONE.with(|cell| cell.set(Some(on_done)));
         ON_ADVANCED.with(|cell| cell.set(Some(on_advanced)));
@@ -247,14 +381,21 @@ fn set_text(control: HWND, value: &str) {
 }
 
 fn selected(c: &Controls) -> Choice {
-    let index = c.choices.iter().position(|b| unsafe { SendMessageW(*b, BM_GETCHECK, None, None).0 == 1 });
+    let index = c
+        .choices
+        .iter()
+        .position(|b| unsafe { SendMessageW(*b, BM_GETCHECK, None, None).0 == 1 });
     CHOICES[index.unwrap_or(0)]
 }
 
 /// Ergänzt eine knapp eingegebene Serveradresse: „ki-server“ wird zu `http://ki-server:11434`.
 fn server_address(input: &str) -> String {
     let input = input.trim().trim_end_matches('/');
-    let with_scheme = if input.contains("://") { input.to_string() } else { format!("http://{input}") };
+    let with_scheme = if input.contains("://") {
+        input.to_string()
+    } else {
+        format!("http://{input}")
+    };
     let host = with_scheme.split("://").nth(1).unwrap_or_default();
     if host.contains(':') || host.contains('/') {
         with_scheme
@@ -267,31 +408,74 @@ fn report(hwnd: isize, promille: Option<u64>, status: String) {
     *STATUS.lock().unwrap() = status;
     let wparam = promille.map_or(usize::MAX, |p| p.min(1000) as usize);
     unsafe {
-        let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_PROGRESS, WPARAM(wparam), LPARAM(0));
+        let _ = PostMessageW(
+            Some(HWND(hwnd as *mut _)),
+            WM_PROGRESS,
+            WPARAM(wparam),
+            LPARAM(0),
+        );
     }
 }
 
 /// Fortschritt eines Downloads als Text und Promille.
 fn download_progress(hwnd: isize, what: &str, done: u64, total: u64) -> bool {
     let mb = |bytes: u64| bytes / 1_000_000;
-    let text = t("setup.downloading").replacen("{}", what, 1).replacen("{}", &mb(done).to_string(), 1).replacen("{}", &mb(total).to_string(), 1);
+    let text = t("setup.downloading")
+        .replacen("{}", what, 1)
+        .replacen("{}", &mb(done).to_string(), 1)
+        .replacen("{}", &mb(total).to_string(), 1);
     report(hwnd, (total > 0).then(|| done * 1000 / total), text);
     !CANCEL.load(Ordering::Relaxed)
 }
 
 /// Richtet die gewählte KI ein (im Hintergrund).
-fn run(choice: Choice, server: String, cloud_url: String, cloud_key: String, hwnd: isize) -> Result<(Provider, u128), String> {
+fn run(
+    choice: Choice,
+    server: String,
+    cloud_url: String,
+    cloud_key: String,
+    hwnd: isize,
+) -> Result<(Provider, u128), String> {
     let mut provider = match choice {
-        Choice::Without => return Ok((Provider { kind: Kind::None, url: String::new(), key: String::new(), model: String::new() }, 0)),
-        Choice::ThisPc => Provider { kind: Kind::Ollama, url: ollama::local_url(), key: String::new(), model: String::new() },
+        Choice::Without => {
+            return Ok((
+                Provider {
+                    kind: Kind::None,
+                    url: String::new(),
+                    key: String::new(),
+                    model: String::new(),
+                },
+                0,
+            ))
+        }
+        Choice::ThisPc => Provider {
+            kind: Kind::Ollama,
+            url: ollama::local_url(),
+            key: String::new(),
+            model: String::new(),
+        },
         Choice::Server if server.is_empty() => return Err(t("setup.need_server").to_string()),
-        Choice::Server => Provider { kind: Kind::Ollama, url: server_address(&server), key: String::new(), model: String::new() },
-        Choice::Cloud if cloud_url.is_empty() || cloud_key.is_empty() => return Err(t("setup.need_key").to_string()),
-        Choice::Cloud => Provider { kind: Kind::OpenAi, url: cloud_url, key: cloud_key, model: String::new() },
+        Choice::Server => Provider {
+            kind: Kind::Ollama,
+            url: server_address(&server),
+            key: String::new(),
+            model: String::new(),
+        },
+        Choice::Cloud if cloud_url.is_empty() || cloud_key.is_empty() => {
+            return Err(t("setup.need_key").to_string())
+        }
+        Choice::Cloud => Provider {
+            kind: Kind::OpenAi,
+            url: cloud_url,
+            key: cloud_key,
+            model: String::new(),
+        },
     };
     if choice == Choice::ThisPc && !ollama::is_running(&provider.url) {
         if !ollama::is_installed() {
-            ollama::install(&provider.url, |done, total| download_progress(hwnd, "Ollama", done, total))?;
+            ollama::install(&provider.url, |done, total| {
+                download_progress(hwnd, "Ollama", done, total)
+            })?;
         } else {
             report(hwnd, None, t("setup.starting").to_string());
             ollama::start(&provider.url)?;
@@ -303,7 +487,9 @@ fn run(choice: Choice, server: String, cloud_url: String, cloud_key: String, hwn
         Some(model) => model,
         None if choice == Choice::ThisPc => {
             let suggestion = ollama::suggest(&aicheck::detect());
-            ollama::pull(&provider.url, suggestion.name, |done, total| download_progress(hwnd, suggestion.name, done, total))?;
+            ollama::pull(&provider.url, suggestion.name, |done, total| {
+                download_progress(hwnd, suggestion.name, done, total)
+            })?;
             suggestion.name.to_string()
         }
         None => return Err(t("setup.no_model").to_string()),
@@ -311,7 +497,11 @@ fn run(choice: Choice, server: String, cloud_url: String, cloud_key: String, hwn
     if CANCEL.load(Ordering::Relaxed) {
         return Err(t("err.cancelled").to_string());
     }
-    report(hwnd, None, t("setup.testing").replace("{}", &provider.model));
+    report(
+        hwnd,
+        None,
+        t("setup.testing").replace("{}", &provider.model),
+    );
     let (ms, _) = provider.test()?;
     Ok((provider, ms))
 }
@@ -322,7 +512,11 @@ fn start(c: &Controls) {
     CANCEL.store(false, Ordering::Relaxed);
     RUNNING.with(|r| r.set(true));
     unsafe {
-        for control in c.choices.iter().chain([&c.server, &c.cloud_url, &c.cloud_key, &c.setup, &c.advanced]) {
+        for control in
+            c.choices
+                .iter()
+                .chain([&c.server, &c.cloud_url, &c.cloud_key, &c.setup, &c.advanced])
+        {
             let _ = EnableWindow(*control, false);
         }
     }
@@ -353,7 +547,11 @@ fn on_done(c: &Controls) {
     RUNNING.with(|r| r.set(false));
     unsafe {
         let _ = ShowWindow(c.progress, SW_HIDE);
-        for control in c.choices.iter().chain([&c.server, &c.cloud_url, &c.cloud_key, &c.setup, &c.advanced]) {
+        for control in
+            c.choices
+                .iter()
+                .chain([&c.server, &c.cloud_url, &c.cloud_key, &c.setup, &c.advanced])
+        {
             let _ = EnableWindow(*control, true);
         }
     }
@@ -362,8 +560,11 @@ fn on_done(c: &Controls) {
             let message = if provider.kind == Kind::None {
                 t("setup.done_without").to_string()
             } else {
-                let seconds = format!("{:.1}", ms as f64 / 1000.0).replace('.', t("number.decimal"));
-                t("setup.done").replacen("{}", &provider.model, 1).replacen("{}", &seconds, 1)
+                let seconds =
+                    format!("{:.1}", ms as f64 / 1000.0).replace('.', t("number.decimal"));
+                t("setup.done")
+                    .replacen("{}", &provider.model, 1)
+                    .replacen("{}", &seconds, 1)
             };
             set_text(c.status, &message);
             set_text(c.cancel, t("setup.close"));
@@ -420,8 +621,14 @@ mod tests {
     #[test]
     fn completes_server_addresses() {
         assert_eq!(server_address("ki-server"), "http://ki-server:11434");
-        assert_eq!(server_address("http://ki-server:8080/"), "http://ki-server:8080");
+        assert_eq!(
+            server_address("http://ki-server:8080/"),
+            "http://ki-server:8080"
+        );
         assert_eq!(server_address("10.0.0.5"), "http://10.0.0.5:11434");
-        assert_eq!(server_address("https://ki.firma.de/ollama"), "https://ki.firma.de/ollama");
+        assert_eq!(
+            server_address("https://ki.firma.de/ollama"),
+            "https://ki.firma.de/ollama"
+        );
     }
 }

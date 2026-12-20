@@ -46,7 +46,10 @@ fn app_exe() -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
     let candidates = [
         local.join("Programs").join("Ollama").join("ollama app.exe"),
-        std::env::var_os("ProgramFiles").map(PathBuf::from)?.join("Ollama").join("ollama app.exe"),
+        std::env::var_os("ProgramFiles")
+            .map(PathBuf::from)?
+            .join("Ollama")
+            .join("ollama app.exe"),
     ];
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -61,7 +64,10 @@ pub fn start(url: &str) -> Result<(), String> {
         return Ok(());
     }
     let exe = app_exe().ok_or_else(|| t("setup.err_not_installed").to_string())?;
-    Command::new(exe).creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
+    Command::new(exe)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| e.to_string())?;
     wait_until_running(url, Duration::from_secs(90))
 }
 
@@ -98,7 +104,11 @@ pub fn install(url: &str, progress: impl FnMut(u64, u64) -> bool) -> Result<(), 
 
 /// Lädt ein Modell in Ollama; `progress` erhält geladene und gesamte Bytes und bricht mit
 /// `false` ab.
-pub fn pull(url: &str, model: &str, mut progress: impl FnMut(u64, u64) -> bool) -> Result<(), String> {
+pub fn pull(
+    url: &str,
+    model: &str,
+    mut progress: impl FnMut(u64, u64) -> bool,
+) -> Result<(), String> {
     let address = format!("{}/api/pull", url.trim_end_matches('/'));
     let body = format!("{{\"model\":{},\"stream\":true}}", json::string(model));
     let request = Request {
@@ -112,7 +122,9 @@ pub fn pull(url: &str, model: &str, mut progress: impl FnMut(u64, u64) -> bool) 
     let mut success = false;
     let mut cancelled = false;
     let status = http::stream(&request, |line| {
-        let Some(value) = json::parse(line) else { return true };
+        let Some(value) = json::parse(line) else {
+            return true;
+        };
         if let Some(message) = value.get("error").and_then(Value::as_str) {
             error = Some(message.to_string());
             return false;
@@ -145,21 +157,50 @@ pub fn pull(url: &str, model: &str, mut progress: impl FnMut(u64, u64) -> bool) 
 pub fn suggest(hardware: &Hardware) -> Suggestion {
     let vram = hardware.gpu.as_ref().map_or(0.0, |(_, vram)| *vram);
     if vram >= 10.0 && hardware.ram_gb >= 15.0 {
-        Suggestion { name: "gemma3:12b", size_mb: 8100 }
+        Suggestion {
+            name: "gemma3:12b",
+            size_mb: 8100,
+        }
     } else {
         // Gutes Deutsch, und ohne Nachdenken (siehe `ai::Provider::chat`) auch auf dem
         // Prozessor flott genug.
-        Suggestion { name: "qwen3.5:4b", size_mb: 3300 }
+        Suggestion {
+            name: "qwen3.5:4b",
+            size_mb: 3300,
+        }
     }
 }
 
 /// Wählt aus den Modellen eines Anbieters ein gut geeignetes Sprachmodell (Bild-, Embedding- und
 /// Sprachmodelle fallen weg). `None`, wenn kein Sprachmodell dabei ist.
 pub fn choose_model(models: &[String]) -> Option<String> {
-    const SKIP: [&str; 9] = ["embed", "bge", "flux", "stable-diffusion", "whisper", "tts", "rerank", "vision-only", "guard"];
-    const PREFERRED: [&str; 10] =
-        ["llama-3.3", "llama3.3", "gpt-oss", "mistral-small", "gemma3", "qwen2.5", "qwen3", "llama3.1", "llama-3.1", "mistral"];
-    let usable: Vec<&String> = models.iter().filter(|m| !SKIP.iter().any(|s| m.to_lowercase().contains(s))).collect();
+    const SKIP: [&str; 9] = [
+        "embed",
+        "bge",
+        "flux",
+        "stable-diffusion",
+        "whisper",
+        "tts",
+        "rerank",
+        "vision-only",
+        "guard",
+    ];
+    const PREFERRED: [&str; 10] = [
+        "llama-3.3",
+        "llama3.3",
+        "gpt-oss",
+        "mistral-small",
+        "gemma3",
+        "qwen2.5",
+        "qwen3",
+        "llama3.1",
+        "llama-3.1",
+        "mistral",
+    ];
+    let usable: Vec<&String> = models
+        .iter()
+        .filter(|m| !SKIP.iter().any(|s| m.to_lowercase().contains(s)))
+        .collect();
     PREFERRED
         .iter()
         .find_map(|p| usable.iter().find(|m| m.to_lowercase().contains(p)))
@@ -177,11 +218,22 @@ mod tests {
 
     #[test]
     fn chooses_language_models() {
-        let ionos = list(&["BAAI/bge-m3", "black-forest-labs/FLUX.1-schnell", "meta-llama/Llama-3.3-70B-Instruct", "mistralai/Mistral-Nemo"]);
-        assert_eq!(choose_model(&ionos).as_deref(), Some("meta-llama/Llama-3.3-70B-Instruct"));
+        let ionos = list(&[
+            "BAAI/bge-m3",
+            "black-forest-labs/FLUX.1-schnell",
+            "meta-llama/Llama-3.3-70B-Instruct",
+            "mistralai/Mistral-Nemo",
+        ]);
+        assert_eq!(
+            choose_model(&ionos).as_deref(),
+            Some("meta-llama/Llama-3.3-70B-Instruct")
+        );
         let ollama = list(&["nomic-embed-text:latest", "phi4:latest", "qwen2.5:7b"]);
         assert_eq!(choose_model(&ollama).as_deref(), Some("qwen2.5:7b"));
-        assert_eq!(choose_model(&list(&["phi4:latest"])).as_deref(), Some("phi4:latest"));
+        assert_eq!(
+            choose_model(&list(&["phi4:latest"])).as_deref(),
+            Some("phi4:latest")
+        );
         assert_eq!(choose_model(&list(&["nomic-embed-text"])), None);
         assert_eq!(choose_model(&[]), None);
     }
@@ -206,16 +258,30 @@ mod tests {
         })
         .unwrap();
         println!("geladen in {:?} ({steps} Meldungen)", start.elapsed());
-        let provider = Provider { kind: Kind::Ollama, url: url.to_string(), key: String::new(), model: String::new() };
+        let provider = Provider {
+            kind: Kind::Ollama,
+            url: url.to_string(),
+            key: String::new(),
+            model: String::new(),
+        };
         let models = provider.models().unwrap();
         println!("Modelle: {models:?}, gewählt: {:?}", choose_model(&models));
         assert!(models.iter().any(|m| m.starts_with("smollm2")));
-        let provider = Provider { model: model.to_string(), ..provider };
+        let provider = Provider {
+            model: model.to_string(),
+            ..provider
+        };
         let (ms, answer) = provider.test().unwrap();
         println!("Antwort nach {ms} ms: {answer}");
         let body = format!("{{\"model\":{}}}", json::string(model));
         let address = format!("{url}/api/delete");
-        let request = Request { method: "DELETE", url: &address, headers: vec!["Content-Type: application/json".into()], body: Some(body.as_bytes()), timeout: 30_000 };
+        let request = Request {
+            method: "DELETE",
+            url: &address,
+            headers: vec!["Content-Type: application/json".into()],
+            body: Some(body.as_bytes()),
+            timeout: 30_000,
+        };
         println!("gelöscht: {:?}", http::fetch(&request).map(|(s, _)| s));
     }
 

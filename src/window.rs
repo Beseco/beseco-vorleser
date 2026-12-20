@@ -17,31 +17,40 @@ use windows::core::{s, w, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontIndirectW, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    GetWindowDC, InvalidateRect, MapWindowPoints, ReleaseDC, SetBkColor, SetBkMode, SetTextColor,
-    CLEARTYPE_QUALITY, DEFAULT_CHARSET, DT_CENTER, DT_HIDEPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL,
-    HBRUSH, HDC, HFONT, OUT_DEFAULT_PRECIS, PAINTSTRUCT, TRANSPARENT, CLIP_DEFAULT_PRECIS,
+    BeginPaint, CreateFontIndirectW, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW,
+    EndPaint, FillRect, GetWindowDC, InvalidateRect, MapWindowPoints, ReleaseDC, SetBkColor,
+    SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER,
+    DT_HIDEPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, TRANSPARENT,
 };
-use windows::Win32::System::ApplicationInstallationAndServicing::{ActivateActCtx, CreateActCtxW, ACTCTXW};
+use windows::Win32::System::ApplicationInstallationAndServicing::{
+    ActivateActCtx, CreateActCtxW, ACTCTXW,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
-use windows::Win32::UI::Controls::{SetWindowTheme, DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_HOTLIGHT, ODS_NOACCEL, ODS_SELECTED};
+use windows::Win32::UI::Controls::{
+    SetWindowTheme, DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_HOTLIGHT, ODS_NOACCEL,
+    ODS_SELECTED,
+};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SystemParametersInfoForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateAcceleratorTableW, CreateWindowExW, DefWindowProcW, DestroyMenu, DrawMenuBar, GetClientRect, GetMenu,
-    GetMenuBarInfo, GetMenuItemInfoW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsChild, IsIconic,
-    IsWindowVisible, LoadCursorW, MoveWindow, RegisterClassW, SendMessageW, SetForegroundWindow, SetMenu,
-    SetWindowPos, SetWindowTextW, ShowWindow, TranslateAcceleratorW, ACCEL, ACCEL_VIRT_FLAGS, BS_OWNERDRAW,
-    CBN_SELCHANGE, CW_USEDEFAULT, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, ES_WANTRETURN, HACCEL, HICON, HMENU,
-    HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, MENUBARINFO, MENUITEMINFOW, MIIM_STRING,
-    MINMAXINFO, MSG, NONCLIENTMETRICSW, OBJID_MENU, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLEAR, WM_CLOSE, WM_COMMAND,
-    WM_COPY, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_CUT, WM_DPICHANGED, WM_DRAWITEM, WM_DROPFILES, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_NCACTIVATE, WM_NCPAINT, WM_PAINT, WM_PASTE, WM_SETFOCUS, WM_SETFONT, WM_SETICON,
-    WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_UNDO, PostMessageW, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_ACCEPTFILES,
-    WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    CreateAcceleratorTableW, CreateWindowExW, DefWindowProcW, DestroyMenu, DrawMenuBar,
+    GetClientRect, GetMenu, GetMenuBarInfo, GetMenuItemInfoW, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, IsChild, IsIconic, IsWindowVisible, LoadCursorW, MoveWindow, PostMessageW,
+    RegisterClassW, SendMessageW, SetForegroundWindow, SetMenu, SetWindowPos, SetWindowTextW,
+    ShowWindow, TranslateAcceleratorW, ACCEL, ACCEL_VIRT_FLAGS, BS_OWNERDRAW, CBN_SELCHANGE,
+    CW_USEDEFAULT, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, ES_WANTRETURN, HACCEL, HICON, HMENU,
+    HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, MENUBARINFO, MENUITEMINFOW,
+    MIIM_STRING, MINMAXINFO, MSG, NONCLIENTMETRICSW, OBJID_MENU, SPI_GETNONCLIENTMETRICS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLEAR, WM_CLOSE, WM_COMMAND, WM_COPY, WM_CTLCOLOREDIT,
+    WM_CTLCOLORSTATIC, WM_CUT, WM_DPICHANGED, WM_DRAWITEM, WM_DROPFILES, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_NCACTIVATE, WM_NCPAINT, WM_PAINT, WM_PASTE, WM_SETFOCUS, WM_SETFONT,
+    WM_SETICON, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_UNDO, WNDCLASSW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_ACCEPTFILES, WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW, WS_TABSTOP,
+    WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::i18n::t;
@@ -190,15 +199,35 @@ impl Controls {
     }
 
     fn children(&self) -> Vec<HWND> {
-        let mut all = vec![self.edit, self.read, self.pause, self.stop, self.prev, self.next, self.voice, self.speed, self.progress];
+        let mut all = vec![
+            self.edit,
+            self.read,
+            self.pause,
+            self.stop,
+            self.prev,
+            self.next,
+            self.voice,
+            self.speed,
+            self.progress,
+        ];
         all.extend(self.assistant_controls());
         all
     }
 
     /// Liegt `hwnd` in der Seitenleiste oder der Wiedergabe-Leiste (beide in Leistenfarbe)?
     fn on_bar(&self, hwnd: HWND) -> bool {
-        let bottom = [self.read, self.stop, self.prev, self.next, self.voice, self.speed, self.progress];
-        bottom.contains(&hwnd) || (self.assistant_controls().contains(&hwnd) && ![self.text_label, self.text_hint].contains(&hwnd))
+        let bottom = [
+            self.read,
+            self.stop,
+            self.prev,
+            self.next,
+            self.voice,
+            self.speed,
+            self.progress,
+        ];
+        bottom.contains(&hwnd)
+            || (self.assistant_controls().contains(&hwnd)
+                && ![self.text_label, self.text_hint].contains(&hwnd))
     }
 }
 
@@ -241,7 +270,8 @@ fn controls() -> Option<Controls> {
 }
 
 fn palette() -> Palette {
-    LOOK.with(|l| l.borrow().as_ref().map(|look| look.palette)).unwrap_or_else(theme::palette)
+    LOOK.with(|l| l.borrow().as_ref().map(|look| look.palette))
+        .unwrap_or_else(theme::palette)
 }
 
 /// Schaltet die modernen Steuerelemente ein (sonst sähen Schaltflächen aus wie unter Windows 95).
@@ -276,7 +306,9 @@ unsafe fn init_common_controls() {
     const ICC_BAR_CLASSES: u32 = 0x04;
     const ICC_HOTKEY_CLASS: u32 = 0x40;
     const ICC_PROGRESS_CLASS: u32 = 0x20;
-    let Ok(library) = LoadLibraryW(w!("comctl32.dll")) else { return };
+    let Ok(library) = LoadLibraryW(w!("comctl32.dll")) else {
+        return;
+    };
     if let Some(init) = GetProcAddress(library, s!("InitCommonControlsEx")) {
         // INITCOMMONCONTROLSEX: Größe der Struktur, gewünschte Klassen.
         let init: unsafe extern "system" fn(*const [u32; 2]) -> i32 = std::mem::transmute(init);
@@ -288,7 +320,9 @@ unsafe fn init_common_controls() {
 /// Windows 10 1903 vorhanden, sonst ohne Wirkung).
 fn set_app_dark_mode(dark: bool) {
     unsafe {
-        let Ok(library) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+        let Ok(library) = LoadLibraryW(w!("uxtheme.dll")) else {
+            return;
+        };
         if let Some(set_mode) = GetProcAddress(library, PCSTR(135 as *const u8)) {
             let set_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set_mode);
             // 2 = immer dunkel, 3 = immer hell.
@@ -350,7 +384,9 @@ pub fn create(icon: HICON, on_command: fn(u32, u32), on_drop: fn(String)) -> Opt
         let tab = WS_TABSTOP.0;
         let button = |id: u32| child(w!("BUTTON"), tab | BS_OWNERDRAW as u32, id);
         let label = |style: u32| child(w!("STATIC"), style, 0);
-        let edit_style = tab | WS_VSCROLL.0 | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL) as u32;
+        let edit_style = tab
+            | WS_VSCROLL.0
+            | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL) as u32;
         // Die Reihenfolge der Erzeugung ist die Tab-Reihenfolge.
         let c = Controls {
             window,
@@ -393,12 +429,25 @@ pub fn create(icon: HICON, on_command: fn(u32, u32), on_drop: fn(String)) -> Opt
         ON_DROP.with(|cell| cell.set(Some(on_drop)));
         relabel();
         for size in [ICON_SMALL, ICON_BIG] {
-            SendMessageW(window, WM_SETICON, Some(WPARAM(size as usize)), Some(LPARAM(icon.0 as isize)));
+            SendMessageW(
+                window,
+                WM_SETICON,
+                Some(WPARAM(size as usize)),
+                Some(LPARAM(icon.0 as isize)),
+            );
         }
         apply_look(&c);
         let dpi = GetDpiForWindow(window) as i32;
         let (width, height) = (860 * dpi / 96, 580 * dpi / 96);
-        let _ = SetWindowPos(window, None, 0, 0, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+        let _ = SetWindowPos(
+            window,
+            None,
+            0,
+            0,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE,
+        );
         Some(window)
     }
 }
@@ -409,22 +458,24 @@ unsafe fn apply_look(c: &Controls) {
     let dpi = GetDpiForWindow(c.window).max(96) as i32;
     let ui_font = message_font(c.window);
     // Das Textblatt in angenehmer Lesegröße (16 px bei 100 %).
-    let font = |size: i32| CreateFontW(
-        -(size * dpi / 96),
-        0,
-        0,
-        0,
-        FW_NORMAL.0 as i32,
-        0,
-        0,
-        0,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,
-        FF_DONTCARE.0 as u32,
-        w!("Segoe UI"),
-    );
+    let font = |size: i32| {
+        CreateFontW(
+            -(size * dpi / 96),
+            0,
+            0,
+            0,
+            FW_NORMAL.0 as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY,
+            FF_DONTCARE.0 as u32,
+            w!("Segoe UI"),
+        )
+    };
     let (text_font, result_font) = (font(16), font(14));
     let look = Look {
         palette: p,
@@ -443,19 +494,43 @@ unsafe fn apply_look(c: &Controls) {
         } else {
             ui_font
         };
-        SendMessageW(child, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        SendMessageW(
+            child,
+            WM_SETFONT,
+            Some(WPARAM(font.0 as usize)),
+            Some(LPARAM(1)),
+        );
     }
     // Innenabstand im Textblatt.
     let margin = (24 * dpi / 96) as isize;
-    SendMessageW(c.edit, EM_SETMARGINS, Some(WPARAM(3)), Some(LPARAM(margin | margin << 16)));
+    SendMessageW(
+        c.edit,
+        EM_SETMARGINS,
+        Some(WPARAM(3)),
+        Some(LPARAM(margin | margin << 16)),
+    );
     let small = (12 * dpi / 96) as isize;
-    SendMessageW(c.result, EM_SETMARGINS, Some(WPARAM(3)), Some(LPARAM(small | small << 16)));
-    let scroll_theme = if p.dark { w!("DarkMode_Explorer") } else { w!("Explorer") };
+    SendMessageW(
+        c.result,
+        EM_SETMARGINS,
+        Some(WPARAM(3)),
+        Some(LPARAM(small | small << 16)),
+    );
+    let scroll_theme = if p.dark {
+        w!("DarkMode_Explorer")
+    } else {
+        w!("Explorer")
+    };
     for edit in [c.edit, c.result] {
         let _ = SetWindowTheme(edit, scroll_theme, PCWSTR::null());
     }
     let dark = windows::core::BOOL::from(p.dark);
-    let _ = DwmSetWindowAttribute(c.window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, size_of::<windows::core::BOOL>() as u32);
+    let _ = DwmSetWindowAttribute(
+        c.window,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+        &dark as *const _ as *const _,
+        size_of::<windows::core::BOOL>() as u32,
+    );
     set_app_dark_mode(p.dark);
     if let Some(old) = LOOK.with(|l| l.borrow_mut().replace(look)) {
         for brush in [old.ground, old.bar, old.surface] {
@@ -507,7 +582,14 @@ pub fn relabel() {
     }
     show_playback(&c);
     let dictating = DICTATING.with(|d| d.get());
-    set_label(c.dictate, if dictating { t("assist.dictate_stop") } else { t("assist.dictate") });
+    set_label(
+        c.dictate,
+        if dictating {
+            t("assist.dictate_stop")
+        } else {
+            t("assist.dictate")
+        },
+    );
     set_label(c.result_label, t(RESULT_KIND.with(|k| k.get())));
     update_tab(&c);
 }
@@ -567,7 +649,14 @@ fn update_tab(c: &Controls) {
             set_label(*chip, label);
         }
     }
-    set_label(c.chips_label, if tab == Tab::Summary { t("assist.kind") } else { t("assist.level") });
+    set_label(
+        c.chips_label,
+        if tab == Tab::Summary {
+            t("assist.kind")
+        } else {
+            t("assist.level")
+        },
+    );
     let result = match tab {
         Tab::Correct => "assist.corrected",
         _ if RESULT_KIND.with(|k| k.get()) == "assist.minutes" => "assist.minutes",
@@ -621,8 +710,22 @@ fn show_ai_state(c: &Controls) {
     let ready = AI_READY.with(|r| r.get());
     let busy = AI_BUSY.with(|b| b.get());
     // Während die KI schreibt, bricht derselbe Knopf ab.
-    set_label(c.summarize, if busy { t("assist.cancel") } else { t("assist.summarize") });
-    set_label(c.correct, if busy { t("assist.cancel") } else { t("assist.correct") });
+    set_label(
+        c.summarize,
+        if busy {
+            t("assist.cancel")
+        } else {
+            t("assist.summarize")
+        },
+    );
+    set_label(
+        c.correct,
+        if busy {
+            t("assist.cancel")
+        } else {
+            t("assist.correct")
+        },
+    );
     unsafe {
         for control in [c.summarize, c.correct] {
             let _ = EnableWindow(control, ready);
@@ -662,7 +765,9 @@ pub fn set_progress(progress: Option<(usize, usize)>) {
     }
     let Some(c) = controls() else { return };
     let text = progress.map_or(String::new(), |(current, total)| {
-        t("player.sentence").replacen("{}", &current.to_string(), 1).replacen("{}", &total.to_string(), 1)
+        t("player.sentence")
+            .replacen("{}", &current.to_string(), 1)
+            .replacen("{}", &total.to_string(), 1)
     });
     set_label(c.progress, &text);
     unsafe {
@@ -670,7 +775,12 @@ pub fn set_progress(progress: Option<(usize, usize)>) {
         let _ = GetClientRect(c.window, &mut client);
         let dpi = GetDpiForWindow(c.window).max(96) as i32;
         let top = client.bottom - BAR * dpi / 96;
-        let line = RECT { left: 0, top, right: client.right, bottom: top + 4 * dpi / 96 };
+        let line = RECT {
+            left: 0,
+            top,
+            right: client.right,
+            bottom: top + 4 * dpi / 96,
+        };
         let _ = InvalidateRect(Some(c.window), Some(&line), false);
     }
 }
@@ -694,7 +804,11 @@ pub fn set_result_label(key: &'static str) {
     RESULT_KIND.with(|k| k.set(key));
     if let Some(c) = controls() {
         set_label(c.result_label, t(key));
-        let tab = if key == "assist.corrected" { Tab::Correct } else { Tab::Summary };
+        let tab = if key == "assist.corrected" {
+            Tab::Correct
+        } else {
+            Tab::Summary
+        };
         if ASSISTANT.with(|a| a.get()) && TAB.with(|t| t.get()) != tab {
             select_tab(&c, tab);
         }
@@ -705,7 +819,14 @@ pub fn set_result_label(key: &'static str) {
 pub fn set_dictating(on: bool, status: &str) {
     DICTATING.with(|d| d.set(on));
     if let Some(c) = controls() {
-        set_label(c.dictate, if on { t("assist.dictate_stop") } else { t("assist.dictate") });
+        set_label(
+            c.dictate,
+            if on {
+                t("assist.dictate_stop")
+            } else {
+                t("assist.dictate")
+            },
+        );
         set_label(c.dict_status, status);
         unsafe {
             let _ = InvalidateRect(Some(c.dictate), None, false);
@@ -724,7 +845,8 @@ pub fn set_dict_hint(text: &str) {
 }
 
 pub fn set_correction_modes(labels: &[&str], selected: usize) {
-    CORRECTION_MODES.with(|m| *m.borrow_mut() = (labels.iter().map(|l| l.to_string()).collect(), selected));
+    CORRECTION_MODES
+        .with(|m| *m.borrow_mut() = (labels.iter().map(|l| l.to_string()).collect(), selected));
     if let Some(c) = controls() {
         update_tab(&c);
     }
@@ -735,7 +857,8 @@ pub fn selected_correction_mode() -> Option<usize> {
 }
 
 pub fn set_summary_modes(labels: &[&str], selected: usize) {
-    SUMMARY_MODES.with(|m| *m.borrow_mut() = (labels.iter().map(|l| l.to_string()).collect(), selected));
+    SUMMARY_MODES
+        .with(|m| *m.borrow_mut() = (labels.iter().map(|l| l.to_string()).collect(), selected));
     if let Some(c) = controls() {
         update_tab(&c);
     }
@@ -750,10 +873,18 @@ pub fn selected_summary_mode() -> Option<usize> {
 pub fn insert_text(text: &str) {
     let Some(source) = source() else { return };
     let Some(c) = controls() else { return };
-    let before = source.content.get(..source.selection.0 as usize).unwrap_or_default();
+    let before = source
+        .content
+        .get(..source.selection.0 as usize)
+        .unwrap_or_default();
     let text = HSTRING::from(dictated_text(&String::from_utf16_lossy(before), text));
     unsafe {
-        SendMessageW(c.edit, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(text.as_ptr() as isize)));
+        SendMessageW(
+            c.edit,
+            EM_REPLACESEL,
+            Some(WPARAM(1)),
+            Some(LPARAM(text.as_ptr() as isize)),
+        );
         SendMessageW(c.edit, EM_SCROLLCARET, None, None);
     }
 }
@@ -762,10 +893,24 @@ pub fn insert_text(text: &str) {
 /// nach einem Satzende (die Erkennung arbeitet abschnittsweise und weiß das nicht).
 pub fn dictated_text(before: &str, text: &str) -> String {
     let last = before.chars().last();
-    let space = if last.is_some_and(|ch| !ch.is_whitespace()) { " " } else { "" };
-    let sentence_start = before.trim_end().chars().last().is_none_or(|ch| matches!(ch, '.' | '!' | '?' | ':'));
+    let space = if last.is_some_and(|ch| !ch.is_whitespace()) {
+        " "
+    } else {
+        ""
+    };
+    let sentence_start = before
+        .trim_end()
+        .chars()
+        .last()
+        .is_none_or(|ch| matches!(ch, '.' | '!' | '?' | ':'));
     let mut chars = text.chars();
-    let first = chars.next().map(|ch| if sentence_start { ch.to_uppercase().collect() } else { ch.to_string() });
+    let first = chars.next().map(|ch| {
+        if sentence_start {
+            ch.to_uppercase().collect()
+        } else {
+            ch.to_string()
+        }
+    });
     format!("{space}{}{}", first.unwrap_or_default(), chars.as_str())
 }
 
@@ -791,7 +936,12 @@ pub fn set_result_live(text: &str) {
         unsafe {
             let _ = SetWindowTextW(c.result, &text);
             let len = GetWindowTextLengthW(c.result) as usize;
-            SendMessageW(c.result, EM_SETSEL, Some(WPARAM(len)), Some(LPARAM(len as isize)));
+            SendMessageW(
+                c.result,
+                EM_SETSEL,
+                Some(WPARAM(len)),
+                Some(LPARAM(len as isize)),
+            );
             SendMessageW(c.result, EM_SCROLLCARET, None, None);
         }
     }
@@ -799,9 +949,15 @@ pub fn set_result_live(text: &str) {
 
 /// Das Textfeld mit der Tastatureingabe.
 pub fn focused_pane() -> Pane {
-    let Some(c) = controls() else { return Pane::Text };
+    let Some(c) = controls() else {
+        return Pane::Text;
+    };
     let focus = unsafe { GetFocus() };
-    if ASSISTANT.with(|a| a.get()) && focus == c.result { Pane::Result } else { Pane::Text }
+    if ASSISTANT.with(|a| a.get()) && focus == c.result {
+        Pane::Result
+    } else {
+        Pane::Text
+    }
 }
 
 /// Ersetzt die Menüleiste; die alte wird freigegeben.
@@ -821,7 +977,11 @@ pub fn set_menu_bar(menu: HMENU) {
 pub fn set_accelerators(entries: &[(u8, u16, u32)]) {
     let table: Vec<ACCEL> = entries
         .iter()
-        .map(|&(flags, key, cmd)| ACCEL { fVirt: ACCEL_VIRT_FLAGS(flags), key, cmd: (MENU_BASE + cmd) as u16 })
+        .map(|&(flags, key, cmd)| ACCEL {
+            fVirt: ACCEL_VIRT_FLAGS(flags),
+            key,
+            cmd: (MENU_BASE + cmd) as u16,
+        })
         .collect();
     if let Ok(handle) = unsafe { CreateAcceleratorTableW(&table) } {
         ACCELERATORS.with(|cell| cell.set(handle));
@@ -831,7 +991,9 @@ pub fn set_accelerators(entries: &[(u8, u16, u32)]) {
 /// In der Nachrichtenschleife vor allem anderen aufrufen; `true`, wenn die Nachricht ein
 /// Tastenkürzel des Fensters war.
 pub fn translate_accelerator(msg: &MSG) -> bool {
-    let (Some(c), accelerators) = (controls(), ACCELERATORS.with(|cell| cell.get())) else { return false };
+    let (Some(c), accelerators) = (controls(), ACCELERATORS.with(|cell| cell.get())) else {
+        return false;
+    };
     if accelerators.is_invalid() {
         return false;
     }
@@ -849,14 +1011,23 @@ pub fn visible() -> Option<HWND> {
 
 /// Ist das Fenster offen und nicht minimiert? (Sonst übernehmen Mini-Pille und Mini-Player.)
 pub fn is_open() -> bool {
-    controls().is_some_and(|c| unsafe { IsWindowVisible(c.window).as_bool() && !IsIconic(c.window).as_bool() })
+    controls().is_some_and(|c| unsafe {
+        IsWindowVisible(c.window).as_bool() && !IsIconic(c.window).as_bool()
+    })
 }
 
 /// Zeigt das Fenster und holt es nach vorn.
 pub fn show() {
     let Some(c) = controls() else { return };
     unsafe {
-        let _ = ShowWindow(c.window, if IsIconic(c.window).as_bool() { SW_RESTORE } else { SW_SHOW });
+        let _ = ShowWindow(
+            c.window,
+            if IsIconic(c.window).as_bool() {
+                SW_RESTORE
+            } else {
+                SW_SHOW
+            },
+        );
         let _ = SetForegroundWindow(c.window);
         let _ = SetFocus(Some(c.edit));
     }
@@ -895,8 +1066,16 @@ pub fn source_of(pane: Pane) -> Option<Source> {
         let len = GetWindowTextW(edit, &mut content) as usize;
         content.truncate(len);
         let (mut start, mut end) = (0u32, 0u32);
-        SendMessageW(edit, EM_GETSEL, Some(WPARAM(&mut start as *mut u32 as usize)), Some(LPARAM(&mut end as *mut u32 as isize)));
-        Some(Source { content, selection: (start.min(len as u32), end.min(len as u32)) })
+        SendMessageW(
+            edit,
+            EM_GETSEL,
+            Some(WPARAM(&mut start as *mut u32 as usize)),
+            Some(LPARAM(&mut end as *mut u32 as isize)),
+        );
+        Some(Source {
+            content,
+            selection: (start.min(len as u32), end.min(len as u32)),
+        })
     }
 }
 
@@ -912,7 +1091,12 @@ pub fn set_text_in(pane: Pane, text: &str) {
         let text = HSTRING::from(text);
         unsafe {
             SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
-            SendMessageW(edit, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(text.as_ptr() as isize)));
+            SendMessageW(
+                edit,
+                EM_REPLACESEL,
+                Some(WPARAM(1)),
+                Some(LPARAM(text.as_ptr() as isize)),
+            );
             SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(0)));
             SendMessageW(edit, EM_SCROLLCARET, None, None);
         }
@@ -948,7 +1132,12 @@ pub fn mark_in(pane: Pane, start: u32, end: u32) {
     if let Some(c) = controls() {
         let edit = c.edit_of(pane);
         unsafe {
-            SendMessageW(edit, EM_SETSEL, Some(WPARAM(start as usize)), Some(LPARAM(end as isize)));
+            SendMessageW(
+                edit,
+                EM_SETSEL,
+                Some(WPARAM(start as usize)),
+                Some(LPARAM(end as isize)),
+            );
             SendMessageW(edit, EM_SCROLLCARET, None, None);
         }
     }
@@ -959,7 +1148,15 @@ pub fn set_topmost(on: bool) {
     if let Some(c) = controls() {
         unsafe {
             let order = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
-            let _ = SetWindowPos(c.window, Some(order), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                c.window,
+                Some(order),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
     }
 }
@@ -968,7 +1165,11 @@ pub fn set_topmost(on: bool) {
 pub fn text() -> Option<String> {
     let source = source()?;
     let (start, end) = (source.selection.0 as usize, source.selection.1 as usize);
-    let part = if start < end { &source.content[start..end] } else { &source.content[..] };
+    let part = if start < end {
+        &source.content[start..end]
+    } else {
+        &source.content[..]
+    };
     let text = String::from_utf16_lossy(part);
     (!text.trim().is_empty()).then_some(text)
 }
@@ -1004,9 +1205,18 @@ fn show_playback(c: &Controls) {
 pub fn message_font(window: HWND) -> HFONT {
     unsafe {
         let dpi = GetDpiForWindow(window);
-        let mut metrics = NONCLIENTMETRICSW { cbSize: size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
+        let mut metrics = NONCLIENTMETRICSW {
+            cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
+            ..Default::default()
+        };
         let ptr = &mut metrics as *mut NONCLIENTMETRICSW as *mut _;
-        let _ = SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS.0, metrics.cbSize, Some(ptr), 0, dpi);
+        let _ = SystemParametersInfoForDpi(
+            SPI_GETNONCLIENTMETRICS.0,
+            metrics.cbSize,
+            Some(ptr),
+            0,
+            dpi,
+        );
         CreateFontIndirectW(&metrics.lfMessageFont)
     }
 }
@@ -1036,20 +1246,49 @@ unsafe fn layout(c: &Controls) -> Areas {
         let _ = MoveWindow(hwnd, x, y, w.max(0), h.max(0), true);
     };
     let bar_top = height - px(BAR);
-    let bar = RECT { left: 0, top: bar_top, right: width, bottom: height };
+    let bar = RECT {
+        left: 0,
+        top: bar_top,
+        right: width,
+        bottom: height,
+    };
 
     // Wiedergabe-Leiste: Stimme links, Satz/Vorlesen/Satz in der Mitte, rechts Geschwindigkeit und Stopp.
     let cy = bar_top + px(BAR) / 2 + px(2);
     place(c.voice, px(16), cy - px(22), px(210), px(44));
     let center = width / 2;
     place(c.read, center - px(29), cy - px(29), px(58), px(58));
-    place(c.prev, center - px(29) - px(16) - px(44), cy - px(22), px(44), px(44));
-    place(c.next, center + px(29) + px(16), cy - px(22), px(44), px(44));
+    place(
+        c.prev,
+        center - px(29) - px(16) - px(44),
+        cy - px(22),
+        px(44),
+        px(44),
+    );
+    place(
+        c.next,
+        center + px(29) + px(16),
+        cy - px(22),
+        px(44),
+        px(44),
+    );
     place(c.stop, width - px(16) - px(40), cy - px(20), px(40), px(40));
-    place(c.speed, width - px(16) - px(40) - px(10) - px(70), cy - px(19), px(70), px(38));
+    place(
+        c.speed,
+        width - px(16) - px(40) - px(10) - px(70),
+        cy - px(19),
+        px(70),
+        px(38),
+    );
     let progress_right = width - px(16) - px(40) - px(10) - px(70) - px(12);
     let progress_left = (center + px(29) + px(16) + px(44) + px(12)).min(progress_right);
-    place(c.progress, progress_left, cy - px(9), progress_right - progress_left, px(20));
+    place(
+        c.progress,
+        progress_left,
+        cy - px(9),
+        progress_right - progress_left,
+        px(20),
+    );
 
     let assistant = ASSISTANT.with(|a| a.get());
     let content_right = if assistant { width - px(PANEL) } else { width };
@@ -1060,23 +1299,55 @@ unsafe fn layout(c: &Controls) -> Areas {
         top += px(28);
     }
     let available = content_right - px(40);
-    let card_w = if assistant { available } else { available.min(px(860)) };
+    let card_w = if assistant {
+        available
+    } else {
+        available.min(px(860))
+    };
     let card_x = (content_right - card_w) / 2;
-    let card = RECT { left: card_x, top, right: card_x + card_w, bottom: bar_top - px(20) };
+    let card = RECT {
+        left: card_x,
+        top,
+        right: card_x + card_w,
+        bottom: bar_top - px(20),
+    };
     // Das Textfeld liegt innen im Blatt, mit Luft oben und unten.
-    place(c.edit, card.left + px(1), card.top + px(16), card.right - card.left - px(2), card.bottom - card.top - px(28));
+    place(
+        c.edit,
+        card.left + px(1),
+        card.top + px(16),
+        card.right - card.left - px(2),
+        card.bottom - card.top - px(28),
+    );
 
-    let mut areas = Areas { card, panel: None, tabs: None, result_card: None, status_dot: None, bar };
+    let mut areas = Areas {
+        card,
+        panel: None,
+        tabs: None,
+        result_card: None,
+        status_dot: None,
+        bar,
+    };
     if !assistant {
         return areas;
     }
     let x0 = content_right;
-    let panel = RECT { left: x0, top: 0, right: width, bottom: bar_top };
+    let panel = RECT {
+        left: x0,
+        top: 0,
+        right: width,
+        bottom: bar_top,
+    };
     areas.panel = Some(panel);
     let (pad, inner) = (px(18), px(PANEL) - 2 * px(18));
     let x = x0 + pad;
     let mut y = px(18);
-    let tabs = RECT { left: x, top: y, right: x + inner, bottom: y + px(40) };
+    let tabs = RECT {
+        left: x,
+        top: y,
+        right: x + inner,
+        bottom: y + px(40),
+    };
     areas.tabs = Some(tabs);
     let tab_w = (inner - px(8)) / 3;
     for (i, tab) in c.tabs.iter().enumerate() {
@@ -1086,7 +1357,13 @@ unsafe fn layout(c: &Controls) -> Areas {
     // Unten: KI-Status oder „KI einrichten …“.
     let status_y = bar_top - px(18) - px(36);
     place(c.setup_ai, x, status_y, inner, px(36));
-    place(c.ai_status, x + px(16), status_y + px(9), inner - px(16), px(20));
+    place(
+        c.ai_status,
+        x + px(16),
+        status_y + px(9),
+        inner - px(16),
+        px(20),
+    );
     areas.status_dot = Some((x + px(4), status_y + px(18)));
     match TAB.with(|t| t.get()) {
         Tab::Dictate => {
@@ -1112,18 +1389,37 @@ unsafe fn layout(c: &Controls) -> Areas {
                 cx += w + px(6);
             }
             y += px(46);
-            let action = if tab == Tab::Summary { c.summarize } else { c.correct };
+            let action = if tab == Tab::Summary {
+                c.summarize
+            } else {
+                c.correct
+            };
             place(action, x, y, inner, px(42));
             y += px(56);
             place(c.result_label, x, y, inner, px(18));
             y += px(24);
             let result_bottom = status_y - px(12) - px(32) - px(12);
-            let result_card = RECT { left: x, top: y, right: x + inner, bottom: result_bottom.max(y + px(40)) };
+            let result_card = RECT {
+                left: x,
+                top: y,
+                right: x + inner,
+                bottom: result_bottom.max(y + px(40)),
+            };
             areas.result_card = Some(result_card);
-            place(c.result, x + px(1), y + px(8), inner - px(2), result_card.bottom - y - px(16));
+            place(
+                c.result,
+                x + px(1),
+                y + px(8),
+                inner - px(2),
+                result_card.bottom - y - px(16),
+            );
             let mut bx = x;
             let actions_y = result_card.bottom + px(12);
-            for (control, key) in [(c.apply, "assist.apply"), (c.copy, "assist.copy"), (c.read_result, "assist.read_short")] {
+            for (control, key) in [
+                (c.apply, "assist.apply"),
+                (c.copy, "assist.copy"),
+                (c.read_result, "assist.read_short"),
+            ] {
                 let w = px((paint::measure(t(key), 12.0, false) + 26.0) as i32);
                 place(control, bx, actions_y, w, px(32));
                 bx += w + px(8);
@@ -1142,7 +1438,14 @@ unsafe fn paint_background(c: &Controls, hdc: HDC) {
     let p = palette();
     let scale = 96.0 / dpi as f32;
     let f = |v: i32| v as f32 * scale;
-    let r = |rect: &RECT| (f(rect.left), f(rect.top), f(rect.right - rect.left), f(rect.bottom - rect.top));
+    let r = |rect: &RECT| {
+        (
+            f(rect.left),
+            f(rect.top),
+            f(rect.right - rect.left),
+            f(rect.bottom - rect.top),
+        )
+    };
     paint::draw_dc(hdc, client, dpi, p.ground, |canvas, w, _| {
         let (x, y, cw, ch) = r(&areas.card);
         canvas.fill_round(x, y, cw, ch, 12.0, p.surface);
@@ -1154,7 +1457,18 @@ unsafe fn paint_background(c: &Controls, hdc: HDC) {
         }
         if let Some(tabs) = &areas.tabs {
             let (x, y, tw, th) = r(tabs);
-            canvas.fill_round(x, y, tw, th, 10.0, if p.dark { paint::rgb(0x16181C) } else { p.raised });
+            canvas.fill_round(
+                x,
+                y,
+                tw,
+                th,
+                10.0,
+                if p.dark {
+                    paint::rgb(0x16181C)
+                } else {
+                    p.raised
+                },
+            );
         }
         if let Some(card) = &areas.result_card {
             let (x, y, rw, rh) = r(card);
@@ -1241,93 +1555,206 @@ unsafe fn draw_button(c: &Controls, item: &DRAWITEMSTRUCT) {
     let background = if c.on_bar(hwnd) { p.bar } else { p.ground };
     let text = window_text(hwnd);
     let dpi = GetDpiForWindow(hwnd).max(96);
-    let press = |color: Color| if pressed { color.mix(p.text, 0.12) } else { color };
+    let press = |color: Color| {
+        if pressed {
+            color.mix(p.text, 0.12)
+        } else {
+            color
+        }
+    };
     let (active, paused) = (ACTIVE.with(|a| a.get()), PAUSED.with(|pa| pa.get()));
     let tab = TAB.with(|t| t.get());
-    paint::draw_dc(item.hDC, item.rcItem, dpi, background, |canvas: &Canvas, w, h| {
-        let (cx, cy) = (w / 2.0, h / 2.0);
-        match kind {
-            Kind::Play => {
-                canvas.circle(cx, cy, w / 2.0 - 1.0, press(p.accent));
-                let icon = if active && !paused { Icon::Pause } else { Icon::Play };
-                canvas.icon(icon, cx + if icon == Icon::Play { 1.5 } else { 0.0 }, cy, 24.0, p.on_accent);
-            }
-            Kind::Round(icon) => {
-                if pressed {
-                    canvas.circle(cx, cy, w / 2.0 - 1.0, p.raised);
+    paint::draw_dc(
+        item.hDC,
+        item.rcItem,
+        dpi,
+        background,
+        |canvas: &Canvas, w, h| {
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            match kind {
+                Kind::Play => {
+                    canvas.circle(cx, cy, w / 2.0 - 1.0, press(p.accent));
+                    let icon = if active && !paused {
+                        Icon::Pause
+                    } else {
+                        Icon::Play
+                    };
+                    canvas.icon(
+                        icon,
+                        cx + if icon == Icon::Play { 1.5 } else { 0.0 },
+                        cy,
+                        24.0,
+                        p.on_accent,
+                    );
                 }
-                canvas.icon(icon, cx, cy, 22.0, if disabled { p.muted } else { p.text });
-            }
-            Kind::Stop => {
-                canvas.circle(cx, cy, w / 2.0 - 1.0, press(p.ground));
-                canvas.stroke_round(1.0, 1.0, w - 2.0, h - 2.0, h / 2.0 - 1.0, p.border, 1.0);
-                canvas.icon(Icon::Stop, cx, cy, 14.0, if disabled { p.muted.alpha(0.6) } else { p.text });
-            }
-            Kind::Voice => {
-                canvas.fill_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, press(p.ground));
-                canvas.stroke_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, p.border, 1.0);
-                let name = VOICE.with(|v| v.borrow().clone());
-                let r = h / 2.0 - 5.0;
-                canvas.hedgehog(5.0 + r, cy, 2.0 * r + 2.0);
-                let tx = 10.0 + 2.0 * r;
-                canvas.text(&name, tx, cy - 16.0, w - tx - 28.0, 18.0, 13.0, true, p.text, Align::Left);
-                canvas.text(t("window.voice_sub"), tx, cy + 1.0, w - tx - 28.0, 16.0, 11.0, false, p.muted, Align::Left);
-                canvas.icon(Icon::Chevron, w - 18.0, cy, 14.0, p.muted);
-            }
-            Kind::Speed => {
-                canvas.fill_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, press(p.ground));
-                canvas.stroke_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, p.border, 1.0);
-                let speed = SPEED.with(|s| s.borrow().clone());
-                canvas.text(&speed, 0.0, 0.0, w, h, 14.0, true, p.text, Align::Center);
-            }
-            Kind::Tab(i) => {
-                let selected = TABS[i] == tab;
-                if selected {
-                    canvas.fill_round(0.0, 0.0, w, h, 8.0, if p.dark { p.raised } else { p.surface });
+                Kind::Round(icon) => {
+                    if pressed {
+                        canvas.circle(cx, cy, w / 2.0 - 1.0, p.raised);
+                    }
+                    canvas.icon(icon, cx, cy, 22.0, if disabled { p.muted } else { p.text });
                 }
-                canvas.text(&text, 0.0, 0.0, w, h, 12.5, selected, if selected { p.text } else { p.muted }, Align::Center);
+                Kind::Stop => {
+                    canvas.circle(cx, cy, w / 2.0 - 1.0, press(p.ground));
+                    canvas.stroke_round(1.0, 1.0, w - 2.0, h - 2.0, h / 2.0 - 1.0, p.border, 1.0);
+                    canvas.icon(
+                        Icon::Stop,
+                        cx,
+                        cy,
+                        14.0,
+                        if disabled { p.muted.alpha(0.6) } else { p.text },
+                    );
+                }
+                Kind::Voice => {
+                    canvas.fill_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, press(p.ground));
+                    canvas.stroke_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, p.border, 1.0);
+                    let name = VOICE.with(|v| v.borrow().clone());
+                    let r = h / 2.0 - 5.0;
+                    canvas.hedgehog(5.0 + r, cy, 2.0 * r + 2.0);
+                    let tx = 10.0 + 2.0 * r;
+                    canvas.text(
+                        &name,
+                        tx,
+                        cy - 16.0,
+                        w - tx - 28.0,
+                        18.0,
+                        13.0,
+                        true,
+                        p.text,
+                        Align::Left,
+                    );
+                    canvas.text(
+                        t("window.voice_sub"),
+                        tx,
+                        cy + 1.0,
+                        w - tx - 28.0,
+                        16.0,
+                        11.0,
+                        false,
+                        p.muted,
+                        Align::Left,
+                    );
+                    canvas.icon(Icon::Chevron, w - 18.0, cy, 14.0, p.muted);
+                }
+                Kind::Speed => {
+                    canvas.fill_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, press(p.ground));
+                    canvas.stroke_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, p.border, 1.0);
+                    let speed = SPEED.with(|s| s.borrow().clone());
+                    canvas.text(&speed, 0.0, 0.0, w, h, 14.0, true, p.text, Align::Center);
+                }
+                Kind::Tab(i) => {
+                    let selected = TABS[i] == tab;
+                    if selected {
+                        canvas.fill_round(
+                            0.0,
+                            0.0,
+                            w,
+                            h,
+                            8.0,
+                            if p.dark { p.raised } else { p.surface },
+                        );
+                    }
+                    canvas.text(
+                        &text,
+                        0.0,
+                        0.0,
+                        w,
+                        h,
+                        12.5,
+                        selected,
+                        if selected { p.text } else { p.muted },
+                        Align::Center,
+                    );
+                }
+                Kind::Chip(i) => {
+                    let selected = mode_labels(tab).1 == i;
+                    let (fill, border, color) = if selected {
+                        (p.accent_soft, p.accent, p.text)
+                    } else {
+                        (
+                            background,
+                            p.border,
+                            if disabled { p.muted } else { p.text },
+                        )
+                    };
+                    canvas.fill_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, press(fill));
+                    canvas.stroke_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, border, 1.0);
+                    canvas.text(&text, 0.0, 0.0, w, h, 13.0, false, color, Align::Center);
+                }
+                Kind::Primary => {
+                    let recording = hwnd == c.dictate && DICTATING.with(|d| d.get());
+                    let cancelling =
+                        (hwnd == c.summarize || hwnd == c.correct) && AI_BUSY.with(|b| b.get());
+                    let fill = if disabled {
+                        p.raised
+                    } else if recording || cancelling {
+                        p.record
+                    } else {
+                        p.accent
+                    };
+                    canvas.fill_round(0.0, 0.0, w, h, 10.0, press(fill));
+                    let color = if disabled {
+                        p.muted
+                    } else if recording || cancelling {
+                        paint::rgb(0xFFFFFF)
+                    } else {
+                        p.on_accent
+                    };
+                    if hwnd == c.dictate {
+                        let label_w = paint::measure(&text, 14.0, true);
+                        let start = (w - label_w - 28.0) / 2.0;
+                        canvas.icon(
+                            if recording { Icon::Stop } else { Icon::Mic },
+                            start + 10.0,
+                            cy,
+                            18.0,
+                            color,
+                        );
+                        canvas.text(
+                            &text,
+                            start + 28.0,
+                            0.0,
+                            label_w + 4.0,
+                            h,
+                            14.0,
+                            true,
+                            color,
+                            Align::Left,
+                        );
+                    } else {
+                        canvas.text(&text, 0.0, 0.0, w, h, 14.0, true, color, Align::Center);
+                    }
+                }
+                Kind::Ghost => {
+                    canvas.fill_round(0.5, 0.5, w - 1.0, h - 1.0, 8.0, press(background));
+                    canvas.stroke_round(0.5, 0.5, w - 1.0, h - 1.0, 8.0, p.border, 1.0);
+                    canvas.text(
+                        &text,
+                        0.0,
+                        0.0,
+                        w,
+                        h,
+                        12.0,
+                        false,
+                        if disabled { p.muted } else { p.text },
+                        Align::Center,
+                    );
+                }
             }
-            Kind::Chip(i) => {
-                let selected = mode_labels(tab).1 == i;
-                let (fill, border, color) = if selected {
-                    (p.accent_soft, p.accent, p.text)
-                } else {
-                    (background, p.border, if disabled { p.muted } else { p.text })
+            // Tastaturfokus sichtbar machen.
+            if focused && !matches!(kind, Kind::Tab(_)) {
+                let radius = match kind {
+                    Kind::Play
+                    | Kind::Round(_)
+                    | Kind::Stop
+                    | Kind::Voice
+                    | Kind::Speed
+                    | Kind::Chip(_) => h / 2.0,
+                    _ => 10.0,
                 };
-                canvas.fill_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, press(fill));
-                canvas.stroke_round(0.5, 0.5, w - 1.0, h - 1.0, h / 2.0, border, 1.0);
-                canvas.text(&text, 0.0, 0.0, w, h, 13.0, false, color, Align::Center);
+                canvas.stroke_round(1.0, 1.0, w - 2.0, h - 2.0, radius, p.accent.alpha(0.9), 2.0);
             }
-            Kind::Primary => {
-                let recording = hwnd == c.dictate && DICTATING.with(|d| d.get());
-                let cancelling = (hwnd == c.summarize || hwnd == c.correct) && AI_BUSY.with(|b| b.get());
-                let fill = if disabled { p.raised } else if recording || cancelling { p.record } else { p.accent };
-                canvas.fill_round(0.0, 0.0, w, h, 10.0, press(fill));
-                let color = if disabled { p.muted } else if recording || cancelling { paint::rgb(0xFFFFFF) } else { p.on_accent };
-                if hwnd == c.dictate {
-                    let label_w = paint::measure(&text, 14.0, true);
-                    let start = (w - label_w - 28.0) / 2.0;
-                    canvas.icon(if recording { Icon::Stop } else { Icon::Mic }, start + 10.0, cy, 18.0, color);
-                    canvas.text(&text, start + 28.0, 0.0, label_w + 4.0, h, 14.0, true, color, Align::Left);
-                } else {
-                    canvas.text(&text, 0.0, 0.0, w, h, 14.0, true, color, Align::Center);
-                }
-            }
-            Kind::Ghost => {
-                canvas.fill_round(0.5, 0.5, w - 1.0, h - 1.0, 8.0, press(background));
-                canvas.stroke_round(0.5, 0.5, w - 1.0, h - 1.0, 8.0, p.border, 1.0);
-                canvas.text(&text, 0.0, 0.0, w, h, 12.0, false, if disabled { p.muted } else { p.text }, Align::Center);
-            }
-        }
-        // Tastaturfokus sichtbar machen.
-        if focused && !matches!(kind, Kind::Tab(_)) {
-            let radius = match kind {
-                Kind::Play | Kind::Round(_) | Kind::Stop | Kind::Voice | Kind::Speed | Kind::Chip(_) => h / 2.0,
-                _ => 10.0,
-            };
-            canvas.stroke_round(1.0, 1.0, w - 2.0, h - 2.0, radius, p.accent.alpha(0.9), 2.0);
-        }
-    });
+        },
+    );
 }
 
 /// „Übernehmen“: Das Ergebnis ersetzt die Markierung links bzw. den ganzen Text (mit Strg+Z
@@ -1338,22 +1765,42 @@ unsafe fn apply_result(c: &Controls) {
         return;
     }
     let (mut start, mut end) = (0u32, 0u32);
-    SendMessageW(c.edit, EM_GETSEL, Some(WPARAM(&mut start as *mut u32 as usize)), Some(LPARAM(&mut end as *mut u32 as isize)));
+    SendMessageW(
+        c.edit,
+        EM_GETSEL,
+        Some(WPARAM(&mut start as *mut u32 as usize)),
+        Some(LPARAM(&mut end as *mut u32 as isize)),
+    );
     if start == end {
         SendMessageW(c.edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
     }
     let text = HSTRING::from(result);
-    SendMessageW(c.edit, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(text.as_ptr() as isize)));
+    SendMessageW(
+        c.edit,
+        EM_REPLACESEL,
+        Some(WPARAM(1)),
+        Some(LPARAM(text.as_ptr() as isize)),
+    );
     let _ = SetFocus(Some(c.edit));
 }
 
 /// „Kopieren“: das ganze Ergebnis in die Zwischenablage.
 unsafe fn copy_result(c: &Controls) {
     let (mut start, mut end) = (0u32, 0u32);
-    SendMessageW(c.result, EM_GETSEL, Some(WPARAM(&mut start as *mut u32 as usize)), Some(LPARAM(&mut end as *mut u32 as isize)));
+    SendMessageW(
+        c.result,
+        EM_GETSEL,
+        Some(WPARAM(&mut start as *mut u32 as usize)),
+        Some(LPARAM(&mut end as *mut u32 as isize)),
+    );
     SendMessageW(c.result, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
     SendMessageW(c.result, WM_COPY, None, None);
-    SendMessageW(c.result, EM_SETSEL, Some(WPARAM(start as usize)), Some(LPARAM(end as isize)));
+    SendMessageW(
+        c.result,
+        EM_SETSEL,
+        Some(WPARAM(start as usize)),
+        Some(LPARAM(end as isize)),
+    );
 }
 
 /// Klicks, die das Fenster selbst erledigt; `true`, wenn erledigt.
@@ -1414,14 +1861,22 @@ struct UahDrawMenuItem {
 }
 
 unsafe fn draw_menu_bar(hwnd: HWND, menu: &UahMenu) {
-    let mut info = MENUBARINFO { cbSize: size_of::<MENUBARINFO>() as u32, ..Default::default() };
+    let mut info = MENUBARINFO {
+        cbSize: size_of::<MENUBARINFO>() as u32,
+        ..Default::default()
+    };
     if GetMenuBarInfo(hwnd, OBJID_MENU, 0, &mut info).is_err() {
         return;
     }
     let mut window = RECT::default();
     let _ = GetWindowRect(hwnd, &mut window);
     let mut bar = info.rcBar;
-    for (a, b) in [(&mut bar.left, window.left), (&mut bar.right, window.left), (&mut bar.top, window.top), (&mut bar.bottom, window.top)] {
+    for (a, b) in [
+        (&mut bar.left, window.left),
+        (&mut bar.right, window.left),
+        (&mut bar.top, window.top),
+        (&mut bar.bottom, window.top),
+    ] {
         *a -= b;
     }
     LOOK.with(|l| {
@@ -1452,7 +1907,14 @@ unsafe fn draw_menu_item(item: &UahDrawMenuItem) {
     FillRect(item.um.hdc, &rect, brush);
     let _ = DeleteObject(brush.into());
     SetBkMode(item.um.hdc, TRANSPARENT);
-    SetTextColor(item.um.hdc, if state & ODS_DISABLED.0 != 0 { p.muted.colorref() } else { p.text.colorref() });
+    SetTextColor(
+        item.um.hdc,
+        if state & ODS_DISABLED.0 != 0 {
+            p.muted.colorref()
+        } else {
+            p.text.colorref()
+        },
+    );
     let mut flags = DT_CENTER | DT_SINGLELINE | DT_VCENTER;
     if state & ODS_NOACCEL.0 != 0 {
         flags |= DT_HIDEPREFIX;
@@ -1465,11 +1927,25 @@ unsafe fn draw_menu_item(item: &UahDrawMenuItem) {
 unsafe fn cover_menu_line(hwnd: HWND) {
     let mut client = RECT::default();
     let _ = GetClientRect(hwnd, &mut client);
-    let mut points = [POINT { x: client.left, y: client.top }, POINT { x: client.right, y: client.bottom }];
+    let mut points = [
+        POINT {
+            x: client.left,
+            y: client.top,
+        },
+        POINT {
+            x: client.right,
+            y: client.bottom,
+        },
+    ];
     MapWindowPoints(Some(hwnd), None, &mut points);
     let mut window = RECT::default();
     let _ = GetWindowRect(hwnd, &mut window);
-    let line = RECT { left: points[0].x - window.left, top: points[0].y - window.top - 1, right: points[1].x - window.left, bottom: points[0].y - window.top };
+    let line = RECT {
+        left: points[0].x - window.left,
+        top: points[0].y - window.top - 1,
+        right: points[1].x - window.left,
+        bottom: points[0].y - window.top,
+    };
     let dc = GetWindowDC(Some(hwnd));
     LOOK.with(|l| {
         if let Some(look) = l.borrow().as_ref() {
@@ -1489,8 +1965,24 @@ unsafe fn dropped_file(drop: HDROP) -> Option<String> {
 /// Farbe und Pinsel für ein Textfeld oder eine Beschriftung.
 unsafe fn control_colors(c: &Controls, hdc: HDC, control: HWND, edit: bool) -> LRESULT {
     let p = palette();
-    let muted = [c.text_label, c.text_hint, c.chips_label, c.result_label, c.progress, c.dict_hint, c.ai_status].contains(&control);
-    SetTextColor(hdc, if muted { p.muted.colorref() } else { p.text.colorref() });
+    let muted = [
+        c.text_label,
+        c.text_hint,
+        c.chips_label,
+        c.result_label,
+        c.progress,
+        c.dict_hint,
+        c.ai_status,
+    ]
+    .contains(&control);
+    SetTextColor(
+        hdc,
+        if muted {
+            p.muted.colorref()
+        } else {
+            p.text.colorref()
+        },
+    );
     let (color, brush) = LOOK.with(|l| {
         let l = l.borrow();
         let look = l.as_ref();
@@ -1539,8 +2031,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 draw_button(&c, item);
                 return LRESULT(1);
             }
-            WM_CTLCOLOREDIT => return control_colors(&c, HDC(wparam.0 as *mut _), HWND(lparam.0 as *mut _), true),
-            WM_CTLCOLORSTATIC => return control_colors(&c, HDC(wparam.0 as *mut _), HWND(lparam.0 as *mut _), false),
+            WM_CTLCOLOREDIT => {
+                return control_colors(&c, HDC(wparam.0 as *mut _), HWND(lparam.0 as *mut _), true)
+            }
+            WM_CTLCOLORSTATIC => {
+                return control_colors(&c, HDC(wparam.0 as *mut _), HWND(lparam.0 as *mut _), false)
+            }
             WM_UAHDRAWMENU if palette().dark => {
                 draw_menu_bar(hwnd, &*(lparam.0 as *const UahMenu));
                 return LRESULT(1);
@@ -1565,12 +2061,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let _ = SetFocus(Some(c.edit));
             }
             WM_COMMAND => {
-                let (id, code) = ((wparam.0 & 0xffff) as u32, ((wparam.0 >> 16) & 0xffff) as u32);
+                let (id, code) = (
+                    (wparam.0 & 0xffff) as u32,
+                    ((wparam.0 >> 16) & 0xffff) as u32,
+                );
                 if id == ID_CANCEL {
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 } else if !own_command(&c, id) {
                     // Der große Knopf pausiert bzw. setzt fort, solange vorgelesen wird.
-                    let id = if id == ID_READ && ACTIVE.with(|a| a.get()) { ID_PAUSE } else { id };
+                    let id = if id == ID_READ && ACTIVE.with(|a| a.get()) {
+                        ID_PAUSE
+                    } else {
+                        id
+                    };
                     if let Some(on_command) = ON_COMMAND.with(|cell| cell.get()) {
                         on_command(id, code);
                     }
@@ -1596,7 +2099,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_DPICHANGED => {
                 let r = &*(lparam.0 as *const RECT);
                 let flags = SWP_NOZORDER | SWP_NOACTIVATE;
-                let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    flags,
+                );
                 apply_look(&c);
                 layout(&c);
             }
@@ -1613,8 +2124,14 @@ mod tests {
     #[test]
     fn joins_dictated_sections() {
         assert_eq!(dictated_text("", "hallo zusammen."), "Hallo zusammen.");
-        assert_eq!(dictated_text("Ein Angebot.", "mit freundlichen Grüßen"), " Mit freundlichen Grüßen");
-        assert_eq!(dictated_text("Wir melden uns", "bis Freitag"), " bis Freitag");
+        assert_eq!(
+            dictated_text("Ein Angebot.", "mit freundlichen Grüßen"),
+            " Mit freundlichen Grüßen"
+        );
+        assert_eq!(
+            dictated_text("Wir melden uns", "bis Freitag"),
+            " bis Freitag"
+        );
         assert_eq!(dictated_text("Zeile\r\n", "neu"), "neu");
         assert_eq!(dictated_text("Frage? ", "ja"), "Ja");
     }

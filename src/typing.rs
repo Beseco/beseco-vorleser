@@ -4,18 +4,31 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HWND};
-use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU,
+    VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 fn key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
     }
 }
 
@@ -23,7 +36,11 @@ fn key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 /// sonst würden aus Buchstaben Tastenkürzel.
 fn wait_for_modifiers() {
     let start = Instant::now();
-    let held = || [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
+    let held = || {
+        [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
+            .iter()
+            .any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+    };
     while held() && start.elapsed() < Duration::from_secs(1) {
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -45,7 +62,11 @@ pub fn type_text(text: &str) {
             continue;
         }
         inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE));
-        inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+        inputs.push(key(
+            VIRTUAL_KEY(0),
+            unit,
+            KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+        ));
     }
     send(&inputs);
 }
@@ -76,15 +97,65 @@ pub fn foreground() -> HWND {
     unsafe { GetForegroundWindow() }
 }
 
+/// Läuft `process` mit Administratorrechten? `None`, wenn sich das nicht feststellen lässt.
+unsafe fn is_elevated(process: HANDLE) -> Option<bool> {
+    let mut token = HANDLE::default();
+    OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut len = 0u32;
+    let ok = GetTokenInformation(
+        token,
+        TokenElevation,
+        Some(&mut elevation as *mut _ as *mut _),
+        std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+        &mut len,
+    )
+    .is_ok();
+    let _ = CloseHandle(token);
+    ok.then_some(elevation.TokenIsElevated != 0)
+}
+
+/// Gehört das Vordergrundfenster einem Programm mit höheren Rechten (als Administrator gestartet)?
+/// Dann blockiert Windows (UIPI) Strg+C, Eingaben und das Auslesen der Markierung durch uns.
+/// Läuft Vorleser selbst als Administrator, gibt es das Problem nicht.
+pub fn foreground_is_elevated() -> bool {
+    unsafe {
+        if is_elevated(GetCurrentProcess()) != Some(false) {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        // Das Token eines Prozesses mit höheren Rechten lässt sich ohne diese Rechte nicht
+        // öffnen; auch dieser Fehlschlag gilt als „höhere Rechte“.
+        let elevated = is_elevated(process).unwrap_or(true);
+        let _ = CloseHandle(process);
+        elevated
+    }
+}
+
 /// Anzeigename des Programms hinter `hwnd`, z. B. „Outlook“ für OUTLOOK.EXE.
 pub fn program_name(hwnd: HWND) -> String {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     let path = unsafe {
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
         let mut buffer = [0u16; 512];
         let mut len = buffer.len() as u32;
-        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(buffer.as_mut_ptr()), &mut len).is_ok();
+        let ok = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
         let _ = CloseHandle(process);
         if !ok {
             return String::new();
@@ -95,7 +166,10 @@ pub fn program_name(hwnd: HWND) -> String {
 }
 
 fn friendly_name(path: &str) -> String {
-    let stem = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let stem = Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
     let known = [
         ("winword", "Word"),
         ("outlook", "Outlook"),
@@ -118,7 +192,10 @@ fn friendly_name(path: &str) -> String {
         return name.to_string();
     }
     let mut chars = stem.chars();
-    chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+    chars
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -127,7 +204,10 @@ mod tests {
 
     #[test]
     fn names_programs() {
-        assert_eq!(friendly_name(r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE"), "Outlook");
+        assert_eq!(
+            friendly_name(r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE"),
+            "Outlook"
+        );
         assert_eq!(friendly_name(r"C:\Windows\notepad.exe"), "Editor");
         assert_eq!(friendly_name(r"C:\Tools\myapp.exe"), "Myapp");
     }

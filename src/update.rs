@@ -42,7 +42,12 @@ pub fn start(hwnd: HWND, message: u32, enabled: bool, last_check: u64) {
                     *NEWER.lock().unwrap() = newer;
                     let hwnd = HWND(TARGET.load(Relaxed) as *mut _);
                     unsafe {
-                        let _ = PostMessageW(Some(hwnd), MESSAGE.load(Relaxed), WPARAM(found as usize), LPARAM(0));
+                        let _ = PostMessageW(
+                            Some(hwnd),
+                            MESSAGE.load(Relaxed),
+                            WPARAM(found as usize),
+                            LPARAM(0),
+                        );
                     }
                 }
             }
@@ -75,7 +80,10 @@ pub fn newer_version() -> Option<String> {
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn clean(tag: &str) -> String {
@@ -102,12 +110,19 @@ fn is_newer(candidate: &str, current: &str) -> bool {
 /// Liest `"tag_name": "v0.2.0"` aus der Antwort, ohne einen JSON-Parser mitzuschleppen.
 fn tag_from_json(json: &str) -> Option<String> {
     let rest = &json[json.find("\"tag_name\"")? + 10..];
-    let rest = rest.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let rest = rest
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
     Some(rest[..rest.find('"')?].to_string())
 }
 
 fn latest_tag() -> Option<String> {
-    tag_from_json(&crate::http::get_text(API_URL, Some("application/vnd.github+json"))?)
+    tag_from_json(&crate::http::get_text(
+        API_URL,
+        Some("application/vnd.github+json"),
+    )?)
 }
 
 #[cfg(test)]

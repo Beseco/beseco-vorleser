@@ -22,7 +22,8 @@ pub fn set_choice(choice: &str) {
 /// Die Oberfläche ist dunkel: fest gewählt oder weil Windows auf „Dunkel“ für Apps steht.
 pub fn dark() -> bool {
     // Im Testmodus lässt sich das Farbschema vorgeben, ohne Windows umzustellen.
-    if let Some(theme) = std::env::var_os("VORLESER_TEST").and(std::env::var("VORLESER_THEME").ok()) {
+    if let Some(theme) = std::env::var_os("VORLESER_TEST").and(std::env::var("VORLESER_THEME").ok())
+    {
         return theme == "dark";
     }
     match CHOICE.load(Ordering::Relaxed) {
@@ -115,5 +116,11 @@ pub fn palette() -> Palette {
 /// Die schwebenden Leisten sind immer dunkel und leicht durchscheinend, damit sie sich von
 /// jedem Programm darunter abheben.
 pub fn glass() -> Palette {
-    Palette { ground: rgb(0x1B1F24).alpha(0.95), surface: rgb(0x343A42), raised: rgb(0x454C56), border: rgb(0x4A525C), ..DARK }
+    Palette {
+        ground: rgb(0x1B1F24).alpha(0.95),
+        surface: rgb(0x343A42),
+        raised: rgb(0x454C56),
+        border: rgb(0x4A525C),
+        ..DARK
+    }
 }

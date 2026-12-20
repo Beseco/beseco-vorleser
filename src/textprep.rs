@@ -17,7 +17,9 @@ pub fn clean(text: &str) -> String {
     for (i, line) in lines.iter().enumerate() {
         let line = line.trim_end();
         out.push_str(&shorten_urls(line));
-        let Some(next) = lines.get(i + 1).map(|next| next.trim_start()) else { break };
+        let Some(next) = lines.get(i + 1).map(|next| next.trim_start()) else {
+            break;
+        };
         let wrapped = line.chars().count() >= WRAPPED_LINE && !next.is_empty();
         if wrapped && is_hyphenated(line, next) {
             out.pop();
@@ -32,7 +34,8 @@ pub fn clean(text: &str) -> String {
 
 fn is_hyphenated(line: &str, next: &str) -> bool {
     let mut end = line.chars().rev();
-    let hyphen_after_letter = end.next() == Some('-') && end.next().is_some_and(char::is_alphabetic);
+    let hyphen_after_letter =
+        end.next() == Some('-') && end.next().is_some_and(char::is_alphabetic);
     let first_word = next.split_whitespace().next().unwrap_or("");
     hyphen_after_letter
         && first_word.chars().next().is_some_and(char::is_lowercase)
@@ -44,12 +47,20 @@ fn shorten_urls(line: &str) -> String {
     if !line.contains("://") && !line.contains("www.") {
         return line.to_string();
     }
-    line.split(' ').map(shorten_url).collect::<Vec<_>>().join(" ")
+    line.split(' ')
+        .map(shorten_url)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn shorten_url(word: &str) -> String {
-    let start = word.find("https://").or_else(|| word.find("http://")).or_else(|| word.find("www."));
-    let Some(start) = start else { return word.to_string() };
+    let start = word
+        .find("https://")
+        .or_else(|| word.find("http://"))
+        .or_else(|| word.find("www."));
+    let Some(start) = start else {
+        return word.to_string();
+    };
     let (before, url) = word.split_at(start);
     // Satzzeichen und Klammern direkt hinter der Adresse gehören zum Satz.
     let trimmed = url.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '"', '»', '«']);
@@ -81,11 +92,19 @@ pub fn split_sentences(text: &str) -> Vec<Sentence> {
     let mut pos = 0u32;
     let mut chars = text.chars().peekable();
     let mut push = |current: &mut String, start: u32| {
-        let leading = current.chars().take_while(|c| c.is_whitespace()).map(char::len_utf16).sum::<usize>() as u32;
+        let leading = current
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .map(char::len_utf16)
+            .sum::<usize>() as u32;
         let trimmed = current.trim();
         if !trimmed.is_empty() {
             let len = trimmed.encode_utf16().count() as u32;
-            sentences.push(Sentence { text: trimmed.to_string(), start: start + leading, len });
+            sentences.push(Sentence {
+                text: trimmed.to_string(),
+                start: start + leading,
+                len,
+            });
         }
         current.clear();
     };
@@ -99,7 +118,8 @@ pub fn split_sentences(text: &str) -> Vec<Sentence> {
         current.push(c);
         let next_is_space = chars.peek().is_none_or(|n| n.is_whitespace());
         let end_mark = matches!(c, '.' | '!' | '?' | '…') && next_is_space;
-        let long_break = current.chars().count() > LONG && matches!(c, ',' | ';' | ':') && next_is_space;
+        let long_break =
+            current.chars().count() > LONG && matches!(c, ',' | ';' | ':') && next_is_space;
         if end_mark || long_break {
             push(&mut current, start);
             start = pos;
@@ -111,12 +131,20 @@ pub fn split_sentences(text: &str) -> Vec<Sentence> {
 
 /// Satzanfänge in einem Text aus UTF-16-Einheiten (wie im Textfeld).
 pub fn sentence_starts(text: &[u16]) -> Vec<u32> {
-    split_sentences(&String::from_utf16_lossy(text)).into_iter().map(|s| s.start).collect()
+    split_sentences(&String::from_utf16_lossy(text))
+        .into_iter()
+        .map(|s| s.start)
+        .collect()
 }
 
 /// Anfang des Satzes, in dem `pos` liegt (bzw. des ersten Satzes davor).
 pub fn sentence_at(starts: &[u32], pos: u32) -> Option<u32> {
-    starts.iter().rev().find(|&&start| start <= pos).or(starts.first()).copied()
+    starts
+        .iter()
+        .rev()
+        .find(|&&start| start <= pos)
+        .or(starts.first())
+        .copied()
 }
 
 /// Ziel eines Sprungs von `pos` aus: der nächste Satz, oder der Satz vor dem aktuellen.
@@ -133,7 +161,10 @@ mod tests {
     use super::*;
 
     fn texts(text: &str) -> Vec<(String, u32, u32)> {
-        split_sentences(text).into_iter().map(|s| (s.text, s.start, s.len)).collect()
+        split_sentences(text)
+            .into_iter()
+            .map(|s| (s.text, s.start, s.len))
+            .collect()
     }
 
     #[test]
@@ -162,7 +193,6 @@ mod tests {
         assert_eq!(parts[1], ("Welt.".to_string(), 10, 5));
     }
 
-
     #[test]
     fn joins_wrapped_lines_but_keeps_short_ones() {
         let text = "Überschrift\nDies ist ein längerer Absatz, der im PDF hart umbrochen\nwurde und weitergeht.\n\nNeuer Absatz.";
@@ -174,17 +204,22 @@ mod tests {
 
     #[test]
     fn removes_hyphenation_only_where_it_is_one() {
-        let hyphenated = "Dieser Satz endet mitten im Wort mit einer Silben-\ntrennung und geht weiter.";
+        let hyphenated =
+            "Dieser Satz endet mitten im Wort mit einer Silben-\ntrennung und geht weiter.";
         assert!(clean(hyphenated).contains("Silbentrennung und"));
         let list = "Er arbeitet seit vielen Jahren als Hals-, Nasen-\nund Ohrenarzt in der Stadt.";
         assert!(clean(list).contains("Nasen- und Ohrenarzt"));
-        let name = "Die Besprechung leitet heute ausnahmsweise Frau Müller-\nSchmidt aus der Verwaltung.";
+        let name =
+            "Die Besprechung leitet heute ausnahmsweise Frau Müller-\nSchmidt aus der Verwaltung.";
         assert!(clean(name).contains("Müller- Schmidt"));
     }
 
     #[test]
     fn shortens_urls() {
-        assert_eq!(clean("Siehe https://www.beispiel.de/pfad/seite.html?x=1."), "Siehe beispiel.de.");
+        assert_eq!(
+            clean("Siehe https://www.beispiel.de/pfad/seite.html?x=1."),
+            "Siehe beispiel.de."
+        );
         assert_eq!(clean("(www.beseco.com)"), "(beseco.com)");
         assert_eq!(clean("Kein Link: a://"), "Kein Link: a://");
     }

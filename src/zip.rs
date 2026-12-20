@@ -27,7 +27,9 @@ impl<'a> Zip<'a> {
     pub fn open(data: &'a [u8]) -> Option<Zip<'a>> {
         // „End of central directory“ steht in den letzten 64 KB (danach höchstens ein Kommentar).
         let search_from = data.len().saturating_sub(22 + 65_535);
-        let end = (search_from..data.len().saturating_sub(21)).rev().find(|&i| u32_at(data, i) == Some(0x0605_4b50))?;
+        let end = (search_from..data.len().saturating_sub(21))
+            .rev()
+            .find(|&i| u32_at(data, i) == Some(0x0605_4b50))?;
         let count = u16_at(data, end + 10)? as usize;
         let mut at = u32_at(data, end + 16)? as usize;
         let mut entries = Vec::with_capacity(count);
@@ -42,8 +44,15 @@ impl<'a> Zip<'a> {
             let extra_len = u16_at(data, at + 30)? as usize;
             let comment_len = u16_at(data, at + 32)? as usize;
             let offset = u32_at(data, at + 42)? as usize;
-            let name = String::from_utf8_lossy(data.get(at + 46..at + 46 + name_len)?).replace('\\', "/");
-            entries.push(Entry { name, method, compressed, size, offset });
+            let name =
+                String::from_utf8_lossy(data.get(at + 46..at + 46 + name_len)?).replace('\\', "/");
+            entries.push(Entry {
+                name,
+                method,
+                compressed,
+                size,
+                offset,
+            });
             at += 46 + name_len + extra_len + comment_len;
         }
         Some(Zip { data, entries })
@@ -56,22 +65,33 @@ impl<'a> Zip<'a> {
 
     /// Inhalt einer Datei; der Name wird ohne Rücksicht auf Groß- und Kleinschreibung gesucht.
     pub fn read(&self, name: &str) -> Option<Vec<u8>> {
-        let entry = self.entries.iter().find(|e| e.name.eq_ignore_ascii_case(name))?;
+        let entry = self
+            .entries
+            .iter()
+            .find(|e| e.name.eq_ignore_ascii_case(name))?;
         let header = entry.offset;
         if u32_at(self.data, header)? != 0x0403_4b50 {
             return None;
         }
-        let start = header + 30 + u16_at(self.data, header + 26)? as usize + u16_at(self.data, header + 28)? as usize;
+        let start = header
+            + 30
+            + u16_at(self.data, header + 26)? as usize
+            + u16_at(self.data, header + 28)? as usize;
         let raw = self.data.get(start..start + entry.compressed)?;
         match entry.method {
             0 => Some(raw.to_vec()),
-            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, entry.size.max(1) * 2 + 1024).ok(),
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(
+                raw,
+                entry.size.max(1) * 2 + 1024,
+            )
+            .ok(),
             _ => None,
         }
     }
 
     pub fn read_text(&self, name: &str) -> Option<String> {
-        self.read(name).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        self.read(name)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
 }
 
@@ -129,7 +149,10 @@ mod tests {
     fn reads_deflated_entries() {
         let data = build(&[("a.txt", "Hallo Welt"), ("Ordner/b.xml", "<x>Größe</x>")]);
         let zip = Zip::open(&data).unwrap();
-        assert_eq!(zip.names().collect::<Vec<_>>(), vec!["a.txt", "Ordner/b.xml"]);
+        assert_eq!(
+            zip.names().collect::<Vec<_>>(),
+            vec!["a.txt", "Ordner/b.xml"]
+        );
         assert_eq!(zip.read_text("a.txt").unwrap(), "Hallo Welt");
         assert_eq!(zip.read_text("ordner/B.XML").unwrap(), "<x>Größe</x>");
         assert!(zip.read("fehlt").is_none());

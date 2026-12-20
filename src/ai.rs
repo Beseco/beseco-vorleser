@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use windows::Win32::Foundation::{LocalFree, HLOCAL};
-use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB};
+use windows::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB,
+};
 
 use crate::http::{self, Request};
 use crate::i18n::t;
@@ -37,7 +39,10 @@ impl Kind {
     }
 
     pub fn from_code(code: &str) -> Kind {
-        Kind::ALL.into_iter().find(|k| k.code() == code).unwrap_or(Kind::None)
+        Kind::ALL
+            .into_iter()
+            .find(|k| k.code() == code)
+            .unwrap_or(Kind::None)
     }
 
     /// Vorschlag für die Adresse, wenn das Feld noch leer ist.
@@ -69,7 +74,12 @@ pub enum Summary {
 }
 
 impl Summary {
-    pub const ALL: [Summary; 4] = [Summary::Short, Summary::Bullets, Summary::Detailed, Summary::Minutes];
+    pub const ALL: [Summary; 4] = [
+        Summary::Short,
+        Summary::Bullets,
+        Summary::Detailed,
+        Summary::Minutes,
+    ];
 
     pub fn code(self) -> &'static str {
         match self {
@@ -81,7 +91,10 @@ impl Summary {
     }
 
     pub fn from_code(code: &str) -> Summary {
-        Summary::ALL.into_iter().find(|s| s.code() == code).unwrap_or(Summary::Short)
+        Summary::ALL
+            .into_iter()
+            .find(|s| s.code() == code)
+            .unwrap_or(Summary::Short)
     }
 
     fn instruction(self) -> &'static str {
@@ -108,7 +121,12 @@ pub enum Correction {
 }
 
 impl Correction {
-    pub const ALL: [Correction; 4] = [Correction::Spelling, Correction::Style, Correction::Rewrite, Correction::Custom];
+    pub const ALL: [Correction; 4] = [
+        Correction::Spelling,
+        Correction::Style,
+        Correction::Rewrite,
+        Correction::Custom,
+    ];
 
     pub fn code(self) -> &'static str {
         match self {
@@ -120,7 +138,10 @@ impl Correction {
     }
 
     pub fn from_code(code: &str) -> Correction {
-        Correction::ALL.into_iter().find(|c| c.code() == code).unwrap_or(Correction::Spelling)
+        Correction::ALL
+            .into_iter()
+            .find(|c| c.code() == code)
+            .unwrap_or(Correction::Spelling)
     }
 
     fn instruction(self, custom: &str) -> String {
@@ -152,7 +173,10 @@ struct Failure {
 
 impl Failure {
     fn other(message: String) -> Failure {
-        Failure { status: None, message }
+        Failure {
+            status: None,
+            message,
+        }
     }
 }
 
@@ -161,10 +185,16 @@ const RETRY_WAITS: [u64; 3] = [2, 5, 10];
 
 /// Versucht `attempt` erneut, solange der Anbieter nur kurz überlastet ist. `wait` wartet die
 /// angegebene Zeit und meldet mit `false`, dass abgebrochen wurde.
-fn retrying(mut attempt: impl FnMut() -> Result<String, Failure>, mut wait: impl FnMut(std::time::Duration) -> bool) -> Result<String, String> {
+fn retrying(
+    mut attempt: impl FnMut() -> Result<String, Failure>,
+    mut wait: impl FnMut(std::time::Duration) -> bool,
+) -> Result<String, String> {
     for seconds in RETRY_WAITS {
         match attempt() {
-            Err(Failure { status: Some(429 | 500 | 502 | 503 | 504 | 529), .. }) => {
+            Err(Failure {
+                status: Some(429 | 500 | 502 | 503 | 504 | 529),
+                ..
+            }) => {
                 if !wait(std::time::Duration::from_secs(seconds)) {
                     return Err(t("err.cancelled").to_string());
                 }
@@ -209,7 +239,10 @@ impl Provider {
     }
 
     fn headers(&self) -> Vec<String> {
-        let mut headers = vec!["Content-Type: application/json".to_string(), "Accept: application/json".to_string()];
+        let mut headers = vec![
+            "Content-Type: application/json".to_string(),
+            "Accept: application/json".to_string(),
+        ];
         if !self.key.trim().is_empty() {
             headers.push(format!("Authorization: Bearer {}", self.key.trim()));
         }
@@ -220,7 +253,11 @@ impl Provider {
     fn api_error(status: u16, body: &str) -> String {
         let detail = json::parse(body)
             .and_then(|v| {
-                v.path(&["error", "message"]).or_else(|| v.get("error")).or_else(|| v.get("message")).and_then(Value::as_str).map(str::to_string)
+                v.path(&["error", "message"])
+                    .or_else(|| v.get("error"))
+                    .or_else(|| v.get("message"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
             })
             .unwrap_or_default();
         let hint = match status {
@@ -261,7 +298,11 @@ impl Provider {
         // Denkende Modelle (qwen3.5 u. a.) schreiben sonst erst seitenweise Überlegungen: auf einem
         // PC ohne Grafikkarte Minuten statt Sekunden. Ollama nimmt den Wert auch bei anderen
         // Modellen an; Cloud-Anbieter bekommen ihn nicht, manche lehnen unbekannte Werte ab.
-        let reasoning = if self.kind == Kind::Ollama { ",\"reasoning_effort\":\"none\"" } else { "" };
+        let reasoning = if self.kind == Kind::Ollama {
+            ",\"reasoning_effort\":\"none\""
+        } else {
+            ""
+        };
         format!(
             "{{\"model\":{},\"temperature\":0.3,\"stream\":{stream}{reasoning},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]}}",
             json::string(self.model.trim()),
@@ -272,15 +313,34 @@ impl Provider {
 
     /// Wie [`Provider::chat`], liest die Antwort aber Stück für Stück: `on_text` erhält den bisher
     /// geschriebenen Text und bricht mit `false` ab. Server ohne Streaming liefern alles auf einmal.
-    pub fn chat_stream(&self, system: &str, user: &str, on_text: impl FnMut(&str) -> bool) -> Result<String, String> {
+    pub fn chat_stream(
+        &self,
+        system: &str,
+        user: &str,
+        on_text: impl FnMut(&str) -> bool,
+    ) -> Result<String, String> {
         let on_text = RefCell::new(on_text);
-        retrying(|| self.stream_once(system, user, &mut *on_text.borrow_mut()), |wait| pause(wait, &mut *on_text.borrow_mut()))
+        retrying(
+            || self.stream_once(system, user, &mut *on_text.borrow_mut()),
+            |wait| pause(wait, &mut *on_text.borrow_mut()),
+        )
     }
 
-    fn stream_once(&self, system: &str, user: &str, on_text: &mut dyn FnMut(&str) -> bool) -> Result<String, Failure> {
+    fn stream_once(
+        &self,
+        system: &str,
+        user: &str,
+        on_text: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<String, Failure> {
         let body = self.body(system, user, true);
         let url = format!("{}/chat/completions", self.base());
-        let request = Request { method: "POST", url: &url, headers: self.headers(), body: Some(body.as_bytes()), timeout: 600_000 };
+        let request = Request {
+            method: "POST",
+            url: &url,
+            headers: self.headers(),
+            body: Some(body.as_bytes()),
+            timeout: 600_000,
+        };
         let mut text = String::new();
         let mut raw = String::new();
         let mut cancelled = false;
@@ -289,7 +349,11 @@ impl Provider {
             match payload {
                 Some("[DONE]") => return false,
                 Some(json_text) => {
-                    if let Some(piece) = json::parse(json_text).and_then(|v| v.path(&["choices", "0", "delta", "content"]).and_then(Value::as_str).map(str::to_string)) {
+                    if let Some(piece) = json::parse(json_text).and_then(|v| {
+                        v.path(&["choices", "0", "delta", "content"])
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    }) {
                         text.push_str(&piece);
                         if !on_text(&text) {
                             cancelled = true;
@@ -310,12 +374,19 @@ impl Provider {
             return Err(Failure::other(t("err.cancelled").to_string()));
         }
         if status != 200 {
-            return Err(Failure { status: Some(status), message: Self::api_error(status, &raw) });
+            return Err(Failure {
+                status: Some(status),
+                message: Self::api_error(status, &raw),
+            });
         }
         if text.is_empty() {
             let answer_error = || Failure::other(t("ai.err_answer").to_string());
             let value = json::parse(&raw).ok_or_else(answer_error)?;
-            text = value.path(&["choices", "0", "message", "content"]).and_then(Value::as_str).ok_or_else(answer_error)?.to_string();
+            text = value
+                .path(&["choices", "0", "message", "content"])
+                .and_then(Value::as_str)
+                .ok_or_else(answer_error)?
+                .to_string();
             on_text(&text);
         }
         Ok(clean_answer(&text))
@@ -323,10 +394,13 @@ impl Provider {
 
     /// Eine Anfrage an das Modell: Anweisung (`system`) und Inhalt (`user`).
     pub fn chat(&self, system: &str, user: &str) -> Result<String, String> {
-        retrying(|| self.chat_once(system, user), |wait| {
-            std::thread::sleep(wait);
-            true
-        })
+        retrying(
+            || self.chat_once(system, user),
+            |wait| {
+                std::thread::sleep(wait);
+                true
+            },
+        )
     }
 
     fn chat_once(&self, system: &str, user: &str) -> Result<String, Failure> {
@@ -342,11 +416,17 @@ impl Provider {
         };
         let (status, answer) = http::fetch(&request).map_err(Failure::other)?;
         if status != 200 {
-            return Err(Failure { status: Some(status), message: Self::api_error(status, &answer) });
+            return Err(Failure {
+                status: Some(status),
+                message: Self::api_error(status, &answer),
+            });
         }
         let answer_error = || Failure::other(t("ai.err_answer").to_string());
         let value = json::parse(&answer).ok_or_else(answer_error)?;
-        let content = value.path(&["choices", "0", "message", "content"]).and_then(Value::as_str).ok_or_else(answer_error)?;
+        let content = value
+            .path(&["choices", "0", "message", "content"])
+            .and_then(Value::as_str)
+            .ok_or_else(answer_error)?;
         Ok(clean_answer(content))
     }
 
@@ -375,12 +455,22 @@ impl Provider {
             Reply with every line that is a running header, running footer or page number, one per line, copied exactly without the \"Page n top/bottom:\" prefix. \
             Reply with nothing else. If there are none, reply with NONE.";
         let answer = self.chat(system, &listing)?;
-        Ok(answer.lines().map(|l| l.trim().trim_start_matches("• ").to_string()).filter(|l| !l.is_empty() && l != "NONE").collect())
+        Ok(answer
+            .lines()
+            .map(|l| l.trim().trim_start_matches("• ").to_string())
+            .filter(|l| !l.is_empty() && l != "NONE")
+            .collect())
     }
 
     /// Überarbeitet einen diktierten Text in der Stufe `mode`; `on_text` wie bei
     /// [`Provider::chat_stream`].
-    pub fn correct(&self, text: &str, mode: Correction, custom: &str, on_text: impl FnMut(&str) -> bool) -> Result<String, String> {
+    pub fn correct(
+        &self,
+        text: &str,
+        mode: Correction,
+        custom: &str,
+        on_text: impl FnMut(&str) -> bool,
+    ) -> Result<String, String> {
         let system = format!(
             "You edit text that was dictated and converted by speech recognition. {} {} Output only the edited text.",
             mode.instruction(custom),
@@ -393,7 +483,13 @@ impl Provider {
     /// den gerade bearbeiteten Teil und die Zahl der Schritte.
     /// `on_text` erhält die entstehende Zusammenfassung (nur im letzten Schritt) und bricht mit
     /// `false` ab; auch die Zwischenschritte prüfen es.
-    pub fn summarize(&self, text: &str, mode: Summary, mut progress: impl FnMut(usize, usize), mut on_text: impl FnMut(&str) -> bool) -> Result<String, String> {
+    pub fn summarize(
+        &self,
+        text: &str,
+        mode: Summary,
+        mut progress: impl FnMut(usize, usize),
+        mut on_text: impl FnMut(&str) -> bool,
+    ) -> Result<String, String> {
         let parts = chunks(text, CHUNK);
         let system = format!("You summarize texts. {} {}", mode.instruction(), BASE_RULES);
         if parts.len() <= 1 {
@@ -412,7 +508,11 @@ impl Provider {
             notes.push(note);
         }
         progress(steps, steps);
-        self.chat_stream(&format!("{system} The text consists of notes on consecutive parts of one document."), &notes.join("\n\n"), on_text)
+        self.chat_stream(
+            &format!("{system} The text consists of notes on consecutive parts of one document."),
+            &notes.join("\n\n"),
+            on_text,
+        )
     }
 }
 
@@ -475,10 +575,23 @@ pub fn protect(secret: &str) -> String {
         return String::new();
     }
     let mut data = secret.as_bytes().to_vec();
-    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_mut_ptr() };
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: data.as_mut_ptr(),
+    };
     let mut output = CRYPT_INTEGER_BLOB::default();
     unsafe {
-        if CryptProtectData(&input, windows::core::w!("Vorleser"), None, None, None, 0, &mut output).is_err() {
+        if CryptProtectData(
+            &input,
+            windows::core::w!("Vorleser"),
+            None,
+            None,
+            None,
+            0,
+            &mut output,
+        )
+        .is_err()
+        {
             return String::new();
         }
         let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
@@ -489,15 +602,26 @@ pub fn protect(secret: &str) -> String {
 }
 
 pub fn unprotect(stored: &str) -> String {
-    let Some(hex) = stored.strip_prefix("dpapi:") else { return stored.to_string() };
-    let mut bytes: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()).collect();
-    let input = CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_mut_ptr() };
+    let Some(hex) = stored.strip_prefix("dpapi:") else {
+        return stored.to_string();
+    };
+    let mut bytes: Vec<u8> = (0..hex.len() / 2)
+        .filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
+        .collect();
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: bytes.len() as u32,
+        pbData: bytes.as_mut_ptr(),
+    };
     let mut output = CRYPT_INTEGER_BLOB::default();
     unsafe {
         if CryptUnprotectData(&input, None, None, None, None, 0, &mut output).is_err() {
             return String::new();
         }
-        let secret = String::from_utf8_lossy(std::slice::from_raw_parts(output.pbData, output.cbData as usize)).into_owned();
+        let secret = String::from_utf8_lossy(std::slice::from_raw_parts(
+            output.pbData,
+            output.cbData as usize,
+        ))
+        .into_owned();
         let _ = LocalFree(Some(HLOCAL(output.pbData as *mut _)));
         secret
     }
@@ -513,7 +637,14 @@ mod tests {
         let result = retrying(
             || {
                 calls += 1;
-                if calls < 3 { Err(Failure { status: Some(429), message: "busy".into() }) } else { Ok("fertig".into()) }
+                if calls < 3 {
+                    Err(Failure {
+                        status: Some(429),
+                        message: "busy".into(),
+                    })
+                } else {
+                    Ok("fertig".into())
+                }
             },
             |_| true,
         );
@@ -524,14 +655,25 @@ mod tests {
         let result = retrying(
             || {
                 calls += 1;
-                Err(Failure { status: Some(401), message: "key".into() })
+                Err(Failure {
+                    status: Some(401),
+                    message: "key".into(),
+                })
             },
             |_| true,
         );
         assert_eq!(result, Err("key".to_string()));
         assert_eq!(calls, 1);
         // Abbrechen während des Wartens.
-        let result = retrying(|| Err(Failure { status: Some(503), message: "x".into() }), |_| false);
+        let result = retrying(
+            || {
+                Err(Failure {
+                    status: Some(503),
+                    message: "x".into(),
+                })
+            },
+            |_| false,
+        );
         assert_eq!(result, Err(t("err.cancelled").to_string()));
     }
 
@@ -540,58 +682,112 @@ mod tests {
     #[test]
     #[ignore]
     fn streams_from_ollama() {
-        let provider = Provider { kind: Kind::Ollama, url: "http://localhost:11434".into(), key: String::new(), model: "qwen3.5:4b".into() };
+        let provider = Provider {
+            kind: Kind::Ollama,
+            url: "http://localhost:11434".into(),
+            key: String::new(),
+            model: "qwen3.5:4b".into(),
+        };
         let start = Instant::now();
         let mut updates = Vec::new();
         let text = provider
-            .chat_stream("Answer in German.", "Nenne drei Sehenswürdigkeiten in Freising, je ein Satz.", |t| {
-                updates.push((start.elapsed().as_millis(), t.chars().count()));
-                true
-            })
+            .chat_stream(
+                "Answer in German.",
+                "Nenne drei Sehenswürdigkeiten in Freising, je ein Satz.",
+                |t| {
+                    updates.push((start.elapsed().as_millis(), t.chars().count()));
+                    true
+                },
+            )
             .unwrap();
-        println!("{} Stücke, erstes nach {} ms, fertig nach {} ms", updates.len(), updates[0].0, start.elapsed().as_millis());
+        println!(
+            "{} Stücke, erstes nach {} ms, fertig nach {} ms",
+            updates.len(),
+            updates[0].0,
+            start.elapsed().as_millis()
+        );
         println!("{text}");
         assert!(updates.len() > 5);
         let mut count = 0;
-        let cancelled = provider.chat_stream("Answer in German.", "Erzähle eine lange Geschichte über Freising.", |_| {
-            count += 1;
-            count < 4
-        });
+        let cancelled = provider.chat_stream(
+            "Answer in German.",
+            "Erzähle eine lange Geschichte über Freising.",
+            |_| {
+                count += 1;
+                count < 4
+            },
+        );
         println!("Abbrechen: {cancelled:?} nach {count} Stücken");
         assert!(cancelled.is_err());
     }
 
     #[test]
     fn builds_correction_instructions() {
-        assert!(Correction::Spelling.instruction("").contains("keep the wording"));
-        assert!(Correction::Spelling.instruction("").contains("filler words"));
-        assert!(Correction::Custom.instruction("als freundliche E-Mail").contains("als freundliche E-Mail"));
-        assert_eq!(Correction::Custom.instruction("  "), Correction::Style.instruction(""));
+        assert!(Correction::Spelling
+            .instruction("")
+            .contains("keep the wording"));
+        assert!(Correction::Spelling
+            .instruction("")
+            .contains("filler words"));
+        assert!(Correction::Custom
+            .instruction("als freundliche E-Mail")
+            .contains("als freundliche E-Mail"));
+        assert_eq!(
+            Correction::Custom.instruction("  "),
+            Correction::Style.instruction("")
+        );
         assert_eq!(Correction::from_code("rewrite"), Correction::Rewrite);
     }
 
     #[test]
     fn builds_base_urls() {
-        let provider = |kind, url: &str| Provider { kind, url: url.into(), key: String::new(), model: "m".into() };
-        assert_eq!(provider(Kind::Ollama, "http://server:11434/").base(), "http://server:11434/v1");
-        assert_eq!(provider(Kind::Ollama, "http://server:11434/v1").base(), "http://server:11434/v1");
-        assert_eq!(provider(Kind::OpenAi, "https://openai.inference.de-txl.ionos.com/v1/").base(), "https://openai.inference.de-txl.ionos.com/v1");
+        let provider = |kind, url: &str| Provider {
+            kind,
+            url: url.into(),
+            key: String::new(),
+            model: "m".into(),
+        };
+        assert_eq!(
+            provider(Kind::Ollama, "http://server:11434/").base(),
+            "http://server:11434/v1"
+        );
+        assert_eq!(
+            provider(Kind::Ollama, "http://server:11434/v1").base(),
+            "http://server:11434/v1"
+        );
+        assert_eq!(
+            provider(
+                Kind::OpenAi,
+                "https://openai.inference.de-txl.ionos.com/v1/"
+            )
+            .base(),
+            "https://openai.inference.de-txl.ionos.com/v1"
+        );
         assert!(!provider(Kind::None, "x").is_ready());
     }
 
     #[test]
     fn cleans_answers_for_reading_aloud() {
         let answer = "<think>Ich überlege …</think>\n## Ergebnis\n- **Erstens** wichtig\n* Zweitens\nNormaler Satz.";
-        assert_eq!(clean_answer(answer), "Ergebnis\n• Erstens wichtig\n• Zweitens\nNormaler Satz.");
+        assert_eq!(
+            clean_answer(answer),
+            "Ergebnis\n• Erstens wichtig\n• Zweitens\nNormaler Satz."
+        );
     }
 
     #[test]
     fn splits_long_texts() {
-        let text = (0..30).map(|i| format!("Absatz {i} ").repeat(50)).collect::<Vec<_>>().join("\n\n");
+        let text = (0..30)
+            .map(|i| format!("Absatz {i} ").repeat(50))
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let parts = chunks(&text, 2_000);
         assert!(parts.len() > 5);
         assert!(parts.iter().all(|p| p.chars().count() <= 2_100));
-        assert_eq!(parts.concat().replace("\n\n", "").len(), text.replace("\n\n", "").len());
+        assert_eq!(
+            parts.concat().replace("\n\n", "").len(),
+            text.replace("\n\n", "").len()
+        );
         assert_eq!(chunks("kurz", 2_000), vec!["kurz".to_string()]);
     }
 
@@ -610,7 +806,12 @@ mod tests {
     #[ignore]
     fn real_provider() {
         let env = |name: &str| std::env::var(name).unwrap_or_default();
-        let provider = Provider { kind: Kind::from_code(&env("VORLESER_AI")), url: env("VORLESER_AI_URL"), key: env("VORLESER_AI_KEY"), model: env("VORLESER_AI_MODEL") };
+        let provider = Provider {
+            kind: Kind::from_code(&env("VORLESER_AI")),
+            url: env("VORLESER_AI_URL"),
+            key: env("VORLESER_AI_KEY"),
+            model: env("VORLESER_AI_MODEL"),
+        };
         println!("Modelle: {:?}", provider.models());
         println!("Test: {:?}", provider.test());
         println!("Zusammenfassung: {:?}", provider.summarize("Der Vorleser ist ein kleines Programm für Windows. Es liest markierten Text vor. Neu ist der Officeassistent, der Texte mit KI zusammenfasst.", Summary::Short, |_, _| {}, |_| true));

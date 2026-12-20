@@ -23,12 +23,8 @@ use std::time::{Duration, Instant};
 
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, HANDLE, HWND, LPARAM, WPARAM,
-};
-use windows::Win32::Storage::FileSystem::{ReadFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND};
-use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, PIPE_NOWAIT, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE,
+    CloseHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
+    HANDLE, HWND, LPARAM, WPARAM,
 };
 use windows::Win32::Media::Audio::{
     waveOutClose, waveOutOpen, waveOutPause, waveOutPrepareHeader, waveOutReset, waveOutRestart,
@@ -40,19 +36,28 @@ use windows::Win32::Security::Cryptography::{
     BCryptHashData, BCryptOpenAlgorithmProvider, BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE,
     BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS, BCRYPT_SHA256_ALGORITHM,
 };
+use windows::Win32::Storage::FileSystem::{
+    ReadFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND,
+};
+use windows::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, PIPE_NOWAIT, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use crate::http;
-use crate::textprep::{split_sentences, Sentence};
 use crate::i18n::t;
+use crate::textprep::{split_sentences, Sentence};
 
 /// Piper für Windows, letzte Ausgabe des Projekts (2023, MIT-Lizenz).
-const ENGINE_URL: &str = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip";
+const ENGINE_URL: &str =
+    "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip";
 const ENGINE_SHA256: &str = "f3c58906402b24f3a96d92145f58acba6d86c9b5db896d207f78dc80811efcea";
 pub const ENGINE_SIZE: u64 = 22_477_236;
 
 /// Stimmen-Archiv auf Hugging Face, auf einen festen Stand gepinnt.
-const VOICES_URL: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/5041a7a49ae5b3a0f30e6837769eb03fdbb231bd/";
+const VOICES_URL: &str =
+    "https://huggingface.co/rhasspy/piper-voices/resolve/5041a7a49ae5b3a0f30e6837769eb03fdbb231bd/";
 
 /// Startet Prozesse ohne Konsolenfenster.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -130,7 +135,9 @@ pub fn find(key: &str) -> Option<&'static CatalogVoice> {
 }
 
 fn base_dir() -> PathBuf {
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
     local.join("Vorleser").join("piper")
 }
 
@@ -169,7 +176,9 @@ fn sample_rate(key: &str) -> u32 {
     json.find("\"sample_rate\"")
         .and_then(|i| {
             let rest = json[i + 13..].trim_start().strip_prefix(':')?.trim_start();
-            rest[..rest.find(|c: char| !c.is_ascii_digit())?].parse().ok()
+            rest[..rest.find(|c: char| !c.is_ascii_digit())?]
+                .parse()
+                .ok()
         })
         .unwrap_or(22_050)
 }
@@ -183,12 +192,17 @@ pub enum Stage {
 
 /// Lädt Piper (falls noch nicht vorhanden) und die Stimme. `progress` erhält Abschnitt,
 /// geladene und erwartete Bytes und bricht mit `false` ab.
-pub fn install(voice: &CatalogVoice, mut progress: impl FnMut(Stage, u64, u64) -> bool) -> Result<(), String> {
+pub fn install(
+    voice: &CatalogVoice,
+    mut progress: impl FnMut(Stage, u64, u64) -> bool,
+) -> Result<(), String> {
     let voices = base_dir().join("voices");
     std::fs::create_dir_all(&voices).map_err(|e| e.to_string())?;
     if !engine_installed() {
         let zip = base_dir().join("piper.zip.part");
-        http::download(ENGINE_URL, &zip, |done, total| progress(Stage::Engine, done, total))?;
+        http::download(ENGINE_URL, &zip, |done, total| {
+            progress(Stage::Engine, done, total)
+        })?;
         verify(&zip, ENGINE_SHA256)?;
         let target = engine_dir();
         let _ = std::fs::remove_dir_all(&target);
@@ -203,7 +217,9 @@ pub fn install(voice: &CatalogVoice, mut progress: impl FnMut(Stage, u64, u64) -
 
     let part = voices.join(format!("{}.onnx.part", voice.key));
     let url = format!("{VOICES_URL}{}.onnx", voice.path);
-    http::download(&url, &part, |done, total| progress(Stage::Voice, done, total))?;
+    http::download(&url, &part, |done, total| {
+        progress(Stage::Voice, done, total)
+    })?;
     if let Err(e) = verify(&part, voice.sha256) {
         let _ = std::fs::remove_file(&part);
         return Err(e);
@@ -254,9 +270,14 @@ fn sha256_file(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     unsafe {
         let mut algorithm = BCRYPT_ALG_HANDLE::default();
-        BCryptOpenAlgorithmProvider(&mut algorithm, BCRYPT_SHA256_ALGORITHM, PCWSTR::null(), BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0))
-            .ok()
-            .ok()?;
+        BCryptOpenAlgorithmProvider(
+            &mut algorithm,
+            BCRYPT_SHA256_ALGORITHM,
+            PCWSTR::null(),
+            BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
+        )
+        .ok()
+        .ok()?;
         let mut hash = BCRYPT_HASH_HANDLE::default();
         let created = BCryptCreateHash(algorithm, &mut hash, None, None, 0).is_ok();
         let mut digest = [0u8; 32];
@@ -353,13 +374,20 @@ impl Session {
 
     pub fn poll(&self) -> Progress {
         let mut status = self.shared.status.lock().unwrap();
-        let sentence = if std::mem::take(&mut status.changed) { status.current } else { None };
-        Progress { sentence, finished: status.finished.take() }
+        let sentence = if std::mem::take(&mut status.changed) {
+            status.current
+        } else {
+            None
+        };
+        Progress {
+            sentence,
+            finished: status.finished.take(),
+        }
     }
 
     fn device(&self) -> Option<HWAVEOUT> {
         let raw = self.shared.device.load(Relaxed);
-        (raw != 0).then(|| HWAVEOUT(raw as _))
+        (raw != 0).then_some(HWAVEOUT(raw as _))
     }
 }
 
@@ -393,7 +421,11 @@ fn start_engine(key: &str, rate: i32) -> std::io::Result<Child> {
 
 /// Eingabezeile für `--json-input`: Piper schreibt die WAV dieses Satzes nach `target`.
 fn json_line(text: &str, target: &str) -> String {
-    format!("{{\"text\": {}, \"output_file\": {}}}\n", crate::json::string(text), crate::json::string(target))
+    format!(
+        "{{\"text\": {}, \"output_file\": {}}}\n",
+        crate::json::string(text),
+        crate::json::string(target)
+    )
 }
 
 /// Eine Named Pipe, in die Piper die WAV eines Satzes schreibt. Nur lokal, nur ein Gegenüber,
@@ -434,7 +466,10 @@ impl AudioPipe {
     fn receive(&self, cancel: &AtomicBool, engine: &mut Child) -> Option<Vec<u8>> {
         let deadline = Instant::now() + Duration::from_secs(60);
         let mut wait = || {
-            if cancel.load(Relaxed) || Instant::now() > deadline || !matches!(engine.try_wait(), Ok(None)) {
+            if cancel.load(Relaxed)
+                || Instant::now() > deadline
+                || !matches!(engine.try_wait(), Ok(None))
+            {
                 return false;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -444,7 +479,12 @@ impl AudioPipe {
             match unsafe { ConnectNamedPipe(self.handle, None) } {
                 Ok(()) => break,
                 // ERROR_NO_DATA: Piper war schneller und hat schon geschrieben und geschlossen.
-                Err(e) if e.code() == ERROR_PIPE_CONNECTED.to_hresult() || e.code() == ERROR_NO_DATA.to_hresult() => break,
+                Err(e)
+                    if e.code() == ERROR_PIPE_CONNECTED.to_hresult()
+                        || e.code() == ERROR_NO_DATA.to_hresult() =>
+                {
+                    break
+                }
                 Err(e) if e.code() == ERROR_PIPE_LISTENING.to_hresult() => {
                     if !wait() {
                         return None;
@@ -504,10 +544,25 @@ struct Buffer {
     range: (u32, u32),
 }
 
-fn play(shared: &Shared, key: &str, sentences: &[Sentence], rate: i32, volume: u32, notify: &dyn Fn()) -> Result<(), String> {
+fn play(
+    shared: &Shared,
+    key: &str,
+    sentences: &[Sentence],
+    rate: i32,
+    volume: u32,
+    notify: &dyn Fn(),
+) -> Result<(), String> {
     let mut engine = start_engine(key, rate).map_err(|e| e.to_string())?;
-    let mut stdin = engine.stdin.take().ok_or_else(|| t("err.piper_failed").to_string())?;
-    let mut stdout = BufReader::new(engine.stdout.take().ok_or_else(|| t("err.piper_failed").to_string())?);
+    let mut stdin = engine
+        .stdin
+        .take()
+        .ok_or_else(|| t("err.piper_failed").to_string())?;
+    let mut stdout = BufReader::new(
+        engine
+            .stdout
+            .take()
+            .ok_or_else(|| t("err.piper_failed").to_string())?,
+    );
 
     let rate_hz = sample_rate(key);
     let format = WAVEFORMATEX {
@@ -520,7 +575,17 @@ fn play(shared: &Shared, key: &str, sentences: &[Sentence], rate: i32, volume: u
         cbSize: 0,
     };
     let mut device = HWAVEOUT::default();
-    if unsafe { waveOutOpen(Some(&mut device), WAVE_MAPPER, &format, None, None, CALLBACK_NULL) } != 0 {
+    if unsafe {
+        waveOutOpen(
+            Some(&mut device),
+            WAVE_MAPPER,
+            &format,
+            None,
+            None,
+            CALLBACK_NULL,
+        )
+    } != 0
+    {
         let _ = engine.kill();
         return Err(t("err.no_audio_device").to_string());
     }
@@ -541,7 +606,10 @@ fn play(shared: &Shared, key: &str, sentences: &[Sentence], rate: i32, volume: u
     while !shared.cancel.load(Relaxed) {
         // Zuerst melden, welcher Satz gerade läuft: Das Berechnen der nächsten Sätze dauert mit
         // großen Stimmen länger als ein kurzer Satz, der sonst unmarkiert vorbeiginge.
-        while queue.front().is_some_and(|b| b.header.dwFlags & WHDR_DONE != 0) {
+        while queue
+            .front()
+            .is_some_and(|b| b.header.dwFlags & WHDR_DONE != 0)
+        {
             let mut done = queue.pop_front().unwrap();
             unsafe {
                 waveOutUnprepareHeader(device, &mut *done.header, header_size);
@@ -565,7 +633,11 @@ fn play(shared: &Shared, key: &str, sentences: &[Sentence], rate: i32, volume: u
                 break;
             };
             let line = json_line(&sentence.text, &pipe.name);
-            if stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush()).is_err() {
+            if stdin
+                .write_all(line.as_bytes())
+                .and_then(|()| stdin.flush())
+                .is_err()
+            {
                 result = Err(t("err.piper_stopped").to_string());
                 break;
             }
@@ -592,7 +664,11 @@ fn play(shared: &Shared, key: &str, sentences: &[Sentence], rate: i32, volume: u
                     waveOutPrepareHeader(device, &mut *header, header_size);
                     waveOutWrite(device, &mut *header, header_size);
                 }
-                queue.push_back(Buffer { header, _data: data, range: (sentence.start, sentence.len) });
+                queue.push_back(Buffer {
+                    header,
+                    _data: data,
+                    range: (sentence.start, sentence.len),
+                });
             }
             continue;
         }
@@ -634,7 +710,9 @@ pub fn save_wav(key: &str, rate: i32, text: &str, path: &str) -> Result<(), Stri
         .spawn()
         .map_err(|e| e.to_string())?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all((lines.join("\n") + "\n").as_bytes()).map_err(|e| e.to_string())?;
+        stdin
+            .write_all((lines.join("\n") + "\n").as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     if status.success() {
@@ -735,7 +813,11 @@ mod tests {
             }
             assert!(start.elapsed().as_secs() < 60, "hängt");
         };
-        println!("{} in {:?}: {seen:?} {result:?}", voice.key, start.elapsed());
+        println!(
+            "{} in {:?}: {seen:?} {result:?}",
+            voice.key,
+            start.elapsed()
+        );
         assert!(result.is_ok());
         assert_eq!(seen, vec![(0, 10), (11, 31), (43, 21)]);
         assert!(!temp.exists(), "Temp-Ordner angelegt");

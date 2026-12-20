@@ -26,10 +26,13 @@ pub fn detect(text: &str) -> Option<u16> {
         .iter()
         .map(|(lang, list)| {
             let list: Vec<&str> = list.split(' ').collect();
-            (*lang, words.iter().filter(|w| list.contains(&w.as_str())).count())
+            (
+                *lang,
+                words.iter().filter(|w| list.contains(&w.as_str())).count(),
+            )
         })
         .collect();
-    scores.sort_by(|a, b| b.1.cmp(&a.1));
+    scores.sort_by_key(|s| std::cmp::Reverse(s.1));
     let (best, hits) = scores[0];
     let second = scores[1].1;
     // Deutlich vorn und häufig genug, sonst lieber nichts ändern.
