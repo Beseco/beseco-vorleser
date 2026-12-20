@@ -359,7 +359,7 @@ impl Session {
 
     fn device(&self) -> Option<HWAVEOUT> {
         let raw = self.shared.device.load(Relaxed);
-        (raw != 0).then(|| HWAVEOUT(raw as _))
+        (raw != 0).then_some(HWAVEOUT(raw as _))
     }
 }
 

@@ -77,10 +77,9 @@ pub fn decode(bytes: &[u8]) -> String {
 pub fn pdf_pages(path: &str, progress: impl FnMut(u32, u32) -> bool) -> Result<Vec<Vec<Line>>, String> {
     let data = std::fs::read(path).map_err(|_| t("app.file_unreadable").to_string())?;
     let parsed = crate::pdf::extract(&data);
-    let missing: Option<Vec<u32>> = match &parsed {
-        Some(pages) => Some(pages.iter().enumerate().filter(|(_, p)| !p.readable).map(|(i, _)| i as u32).collect()),
-        None => None,
-    };
+    let missing: Option<Vec<u32>> = parsed.as_ref().map(|pages| {
+        pages.iter().enumerate().filter(|(_, p)| !p.readable).map(|(i, _)| i as u32).collect()
+    });
     let mut pages: Vec<Vec<Line>> = parsed.map(|pages| pages.into_iter().map(|p| p.lines).collect()).unwrap_or_default();
     if missing.as_ref().is_some_and(|m| m.is_empty()) {
         return Ok(pages);

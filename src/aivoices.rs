@@ -242,7 +242,7 @@ fn start_download(c: &Controls) {
         let mut last = (2usize, -1isize);
         let result = piper::install(&CATALOG[index], |stage, done, total| {
             let stage = (stage == Stage::Voice) as usize;
-            let percent = if total > 0 { (done * 100 / total) as isize } else { 0 };
+            let percent = (done * 100).checked_div(total).unwrap_or(0) as isize;
             if (stage, percent) != last {
                 last = (stage, percent);
                 post(WM_PROGRESS, stage, percent);

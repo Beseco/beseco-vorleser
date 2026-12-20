@@ -2,6 +2,13 @@
 //! Ein Thread, ein verstecktes Fenster, ein Symbol im Infobereich.
 
 #![windows_subsystem = "windows"]
+// Bewusst erlaubt: Win32-Aufrufe brauchen viele Parameter und verschachtelte Typen; die
+// Byte-Schleifen mit chunks_exact bleiben, weil as_chunks erst ab Rust 1.88 existiert.
+#![allow(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::chunks_exact_to_as_chunks
+)]
 
 mod ai;
 mod audio;
