@@ -2,6 +2,10 @@
 
 Alle nennenswerten Änderungen an Hedgie (bis 0.5 „Vorleser“). Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## Unveröffentlicht
+
+- Neu: Läuft das Vordergrundfenster mit Administratorrechten, zeigt Hedgie jetzt einen Hinweis, statt still nichts zu tun (Windows blockiert dort Markierung und Diktat)
+
 ## 0.7.3 – 2026-12-10
 
 - Behoben: Windows-Stimmen lasen auf manchen PCs stumm vor. Die Markierung lief mit, aber es war nichts zu hören. Ursache war ein fest eingetragenes Ausgabegerät in den Windows-Spracheinstellungen, das Software wie Oculus auf ihr virtuelles Audiogerät setzt. Windows-Stimmen geben jetzt wie die KI-Stimmen immer auf dem Windows-Standardgerät aus

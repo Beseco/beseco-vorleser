@@ -4,9 +4,10 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HWND};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
@@ -93,6 +94,48 @@ fn send(inputs: &[INPUT]) {
 
 pub fn foreground() -> HWND {
     unsafe { GetForegroundWindow() }
+}
+
+/// Läuft `process` mit Administratorrechten? `None`, wenn sich das nicht feststellen lässt.
+unsafe fn is_elevated(process: HANDLE) -> Option<bool> {
+    let mut token = HANDLE::default();
+    OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut len = 0u32;
+    let ok = GetTokenInformation(
+        token,
+        TokenElevation,
+        Some(&mut elevation as *mut _ as *mut _),
+        std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+        &mut len,
+    )
+    .is_ok();
+    let _ = CloseHandle(token);
+    ok.then_some(elevation.TokenIsElevated != 0)
+}
+
+/// Gehört das Vordergrundfenster einem Programm mit höheren Rechten (als Administrator gestartet)?
+/// Dann blockiert Windows (UIPI) Strg+C, Eingaben und das Auslesen der Markierung durch uns.
+/// Läuft Vorleser selbst als Administrator, gibt es das Problem nicht.
+pub fn foreground_is_elevated() -> bool {
+    unsafe {
+        if is_elevated(GetCurrentProcess()) != Some(false) {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        // Das Token eines Prozesses mit höheren Rechten lässt sich ohne diese Rechte nicht
+        // öffnen; auch dieser Fehlschlag gilt als „höhere Rechte“.
+        let elevated = is_elevated(process).unwrap_or(true);
+        let _ = CloseHandle(process);
+        elevated
+    }
 }
 
 /// Anzeigename des Programms hinter `hwnd`, z. B. „Outlook“ für OUTLOOK.EXE.

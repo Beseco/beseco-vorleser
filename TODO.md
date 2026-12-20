@@ -87,7 +87,7 @@ Ziel: Vorleser als kostenloses Tool zum Download anbieten. Reihenfolge innerhalb
 
 - [ ] Fehlerfall der Online-Stimmen (neuer Versuch, Hinweis) unter echten Ausfallbedingungen prüfen; bisher nicht gezielt auslösbar.
 - [ ] Hotkeys, Strg+Rechtsklick-Menü und Markierungserkennung nach `docs/testplan.md` durchgehen: Editor, Edge/Chrome, Firefox, Word, Outlook, PDF-Reader, VS Code, Terminal.
-- [ ] Verhalten in Fenstern mit Administratorrechten: verständlicher Hinweis statt stiller Fehlfunktion.
+- [x] Verhalten in Fenstern mit Administratorrechten: verständlicher Hinweis statt stiller Fehlfunktion.
 
 ## Erledigt
 

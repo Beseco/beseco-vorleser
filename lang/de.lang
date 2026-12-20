@@ -70,6 +70,7 @@ app.loading_title = Hedgie – lese Datei …
 app.new_version = Neue Version
 app.no_text_recognized = Im Ausschnitt wurde kein Text erkannt.
 app.no_text_selected = Kein Text markiert.
+app.elevated_window = Dieses Fenster läuft mit Administratorrechten – Windows erlaubt Vorleser dort weder Markierung noch Diktat. Starte Vorleser ebenfalls als Administrator.
 app.only_text_files = Dieses Dateiformat wird nicht unterstützt. Möglich sind Word (DOCX), OpenDocument (ODT), RTF, PDF, EPUB, HTML, Textdateien und Bilder.
 app.open_vorleser = Hedgie öffnen
 app.page_edges_question = Soll die KI in dieser PDF Kopf- und Fußzeilen suchen?\n\nDazu werden die ersten und letzten drei Zeilen jeder Seite an den Cloud-Anbieter geschickt ({}). Der übrige Text bleibt auf diesem Rechner.

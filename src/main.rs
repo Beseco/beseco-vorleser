@@ -2939,6 +2939,14 @@ fn on_dictbar_action(action: dictbar::Action) {
 /// Strg+Alt+D: diktiert in das Programm im Vordergrund (oder ins Vorleser-Fenster).
 fn dictate_anywhere() {
     let foreground = typing::foreground();
+    if window::visible() != Some(foreground)
+        && with_app(|app| app.dictation.is_none()) == Some(true)
+        && typing::foreground_is_elevated()
+    {
+        // Windows lässt Tastatureingaben in Fenster mit höheren Rechten nicht durch.
+        with_app(|app| tray::balloon(app.hwnd, APP_NAME_TEXT, t("app.elevated_window")));
+        return;
+    }
     let target = if window::visible() == Some(foreground) {
         DictTarget::Window
     } else {
@@ -3033,7 +3041,12 @@ fn read_selection() {
         // Die Markierung wird außerhalb von `with_app` ermittelt, weil das bis zu
         // einer Sekunde dauern kann und dabei Nachrichten eintreffen können.
         let text = selection::selected_or_clipboard_text();
-        with_app(|app| app.speak(text, t("app.no_text_selected")));
+        let hint = if text.is_none() && typing::foreground_is_elevated() {
+            t("app.elevated_window")
+        } else {
+            t("app.no_text_selected")
+        };
+        with_app(|app| app.speak(text, hint));
     }
 }
 
