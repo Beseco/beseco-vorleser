@@ -104,6 +104,71 @@ pub fn wav_to_mp3(wav: &Path, mp3: &str) -> Result<(), String> {
     }
 }
 
+/// Textfeld eines ID3v2.3-Kopfes, UTF-16 mit Kennung.
+fn text_frame(id: &[u8; 4], text: &str) -> Vec<u8> {
+    let mut body = vec![1u8, 0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        body.extend(unit.to_le_bytes());
+    }
+    let mut frame = id.to_vec();
+    frame.extend((body.len() as u32).to_be_bytes());
+    frame.extend([0, 0]);
+    frame.extend(body);
+    frame
+}
+
+/// ID3v2.3-Kopf mit Titel, Album (leer = keins) und Titelnummer „n/gesamt“.
+pub fn id3_tag(title: &str, album: &str, track: usize, total: usize) -> Vec<u8> {
+    let mut frames = text_frame(b"TIT2", title);
+    if !album.is_empty() {
+        frames.extend(text_frame(b"TALB", album));
+    }
+    frames.extend(text_frame(b"TRCK", &format!("{track}/{total}")));
+    let size = frames.len() as u32;
+    let mut out = b"ID3".to_vec();
+    out.extend([3, 0, 0]);
+    // Die Größe steht „synchsafe“: 7 Bit je Byte.
+    out.extend([
+        (size >> 21) as u8 & 0x7F,
+        (size >> 14) as u8 & 0x7F,
+        (size >> 7) as u8 & 0x7F,
+        size as u8 & 0x7F,
+    ]);
+    out.extend(frames);
+    out
+}
+
+/// Setzt `tag` vor die MP3-Daten; ein vorhandener ID3v2-Kopf fällt weg.
+pub fn with_id3(mp3: &[u8], tag: &[u8]) -> Vec<u8> {
+    let body = match mp3 {
+        [b'I', b'D', b'3', _, _, flags, a, b, c, d, ..] => {
+            let size = ((*a as usize & 0x7F) << 21)
+                | ((*b as usize & 0x7F) << 14)
+                | ((*c as usize & 0x7F) << 7)
+                | (*d as usize & 0x7F);
+            let footer = if flags & 0x10 != 0 { 10 } else { 0 };
+            &mp3[(10 + size + footer).min(mp3.len())..]
+        }
+        _ => mp3,
+    };
+    let mut out = tag.to_vec();
+    out.extend_from_slice(body);
+    out
+}
+
+/// Schreibt Titel, Album und Titelnummer in eine MP3-Datei.
+pub fn tag_file(
+    path: &str,
+    title: &str,
+    album: &str,
+    track: usize,
+    total: usize,
+) -> Result<(), String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    std::fs::write(path, with_id3(&data, &id3_tag(title, album, track, total)))
+        .map_err(|e| e.to_string())
+}
+
 unsafe fn encode(samples: &[i16], channels: u32, path: &str) -> windows::core::Result<()> {
     let mut attributes: Option<IMFAttributes> = None;
     MFCreateAttributes(&mut attributes, 1)?;
@@ -183,6 +248,42 @@ mod tests {
         assert_eq!(doubled.len(), 8);
         assert_eq!(&doubled[..4], &[0, 500, 1000, 1500]);
         assert!(read_wav(b"keine WAV-Datei").is_none());
+    }
+
+    #[test]
+    fn writes_id3_tags() {
+        let tag = id3_tag("Kapitel 1 – Ü", "Buch", 1, 12);
+        assert_eq!(&tag[..6], b"ID3\x03\x00\x00");
+        let size = tag.len() - 10;
+        assert_eq!(tag[9] as usize | (tag[8] as usize) << 7, size);
+        // Titel als UTF-16 mit Kennung.
+        assert_eq!(&tag[10..14], b"TIT2");
+        let title: Vec<u8> = "Kapitel 1 – Ü"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        assert_eq!(
+            u32::from_be_bytes(tag[14..18].try_into().unwrap()) as usize,
+            3 + title.len()
+        );
+        assert_eq!(&tag[20..23], &[1, 0xFF, 0xFE]);
+        assert_eq!(&tag[23..23 + title.len()], &title[..]);
+        let track: Vec<u8> = "1/12"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        assert!(tag.ends_with(&track));
+        assert!(tag.windows(4).any(|w| w == b"TALB"));
+        assert!(!id3_tag("x", "", 1, 1).windows(4).any(|w| w == b"TALB"));
+
+        // Ein vorhandener Kopf wird ersetzt, sonst kommt der neue davor.
+        let audio = [0xFF, 0xFB, 0x90, 0x00, 1, 2, 3];
+        let tagged = with_id3(&audio, &tag);
+        assert_eq!(&tagged[tag.len()..], &audio);
+        let other = id3_tag("Alt", "", 2, 2);
+        let retagged = with_id3(&with_id3(&audio, &other), &tag);
+        assert_eq!(retagged, tagged);
+        assert_eq!(with_id3(b"ID3", b"T"), b"TID3");
     }
 
     /// Ganzer Weg wie im Programm: Windows-Stimme schreibt WAV, daraus wird MP3.

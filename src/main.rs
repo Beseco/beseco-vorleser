@@ -34,6 +34,7 @@ mod paint;
 mod pdf;
 mod piper;
 mod player;
+mod reading;
 mod selection;
 mod settings;
 mod snip;
@@ -129,6 +130,8 @@ const WM_TRANSCRIBE_PROGRESS: u32 = WM_APP + 17;
 const WM_TRANSCRIBE_DONE: u32 = WM_APP + 18;
 /// Die KI hat weitergeschrieben; der bisherige Text steht in `AI_PARTIAL`.
 const WM_AI_DELTA: u32 = WM_APP + 19;
+/// Kapitelweiser Export: Kapitel `wParam` von `lParam` wird gespeichert.
+const WM_EXPORT_PROGRESS: u32 = WM_APP + 20;
 /// Kennung der Update-Meldung im Infobereich.
 const BALLOON_UPDATE: u32 = 1;
 /// Klick auf eine Meldung im Infobereich (NIN_BALLOONUSERCLICK).
@@ -183,6 +186,16 @@ const CMD_DICTATE: u32 = 37;
 const CMD_CORRECT: u32 = 38;
 const CMD_TRANSCRIBE: u32 = 42;
 const CMD_HISTORY_CLEAR: u32 = 43;
+const CMD_NEXT_CHAPTER: u32 = 44;
+const CMD_PREV_CHAPTER: u32 = 45;
+/// Gehe zu Kapitel: `CMD_CHAPTER` + Nummer (höchstens [`CHAPTER_LIMIT`] Kapitel).
+const CMD_CHAPTER: u32 = 4000;
+const CHAPTER_LIMIT: usize = 1000;
+const CMD_BOOKMARK_ADD: u32 = 46;
+const CMD_BOOKMARK_CLEAR: u32 = 47;
+const CMD_EXPORT_CHAPTERS: u32 = 48;
+/// Gehe zu Lesezeichen: `CMD_BOOKMARK` + Nummer in [`OpenDoc::bookmarks`].
+const CMD_BOOKMARK: u32 = 5000;
 /// Letzte Diktate: `CMD_HISTORY` + Nummer (neuestes zuerst) kopiert es in die Zwischenablage.
 const CMD_HISTORY: u32 = 3800;
 /// Korrekturstufe: `CMD_CORRECTION_MODE` + Nummer.
@@ -254,6 +267,34 @@ struct App {
     /// Für den laufenden Text ist vorübergehend eine Stimme passend zu seiner Sprache gewählt;
     /// hier steht die Stimme, die danach wieder gilt.
     temp_voice: Option<String>,
+    /// Die Datei, deren Text im Fenster steht (für Lesestand und Lesezeichen).
+    doc: Option<OpenDoc>,
+    /// Kapitel des Textes im Fenster (leer, wenn die Datei keine erkennen ließ).
+    chapters: Vec<DocChapter>,
+}
+
+/// Ein Kapitel im Textfeld; die Stelle wird wie ein Lesezeichen wiedergefunden, auch wenn sich
+/// der Text verschoben hat.
+struct DocChapter {
+    title: String,
+    level: u8,
+    mark: reading::Mark,
+}
+
+/// Eine gelesene Datei, fertig fürs Textfeld.
+struct LoadedFile {
+    path: String,
+    /// Kennung für den Lesestand ([`reading::file_key`]).
+    key: Option<String>,
+    text: String,
+    chapters: Vec<documents::Chapter>,
+}
+
+/// Die Datei, deren Text gerade im Fenster steht.
+struct OpenDoc {
+    path: String,
+    key: String,
+    bookmarks: Vec<reading::Mark>,
 }
 
 #[derive(Clone, Copy)]
@@ -312,7 +353,8 @@ thread_local! {
 }
 
 /// Ergebnis des Hintergrund-Threads, der eine Datei liest bzw. einen Ausschnitt erkennt.
-static LOADED_FILE: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
+static LOADED_FILE: std::sync::Mutex<Option<Result<LoadedFile, String>>> =
+    std::sync::Mutex::new(None);
 static RECOGNIZED: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
 static AI_RESULT: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
 /// Die KI arbeitet gerade.
@@ -432,6 +474,8 @@ impl App {
             player_on: false,
             player_sentences: Vec::new(),
             temp_voice: None,
+            doc: None,
+            chapters: Vec::new(),
         };
         documents::SKIP_PAGE_EDGES.store(app.cfg.skip_page_edges, Ordering::Relaxed);
         app.add_icon();
@@ -556,6 +600,9 @@ impl App {
         self.cfg.clean_text = values.clean_text;
         self.cfg.update_check = values.update_check;
         self.cfg.remember_text = values.remember_text;
+        if !values.remember_text {
+            reading::clear();
+        }
         self.cfg.close_to_pill = values.close_to_pill;
         self.cfg.skip_page_edges = values.skip_page_edges;
         self.cfg.page_edges_ai = values.page_edges_ai;
@@ -1402,6 +1449,7 @@ impl App {
             return;
         };
         self.end_follow();
+        self.leave_doc();
         let text = to_crlf(&self.prepare(text));
         // Der Text kommt immer ins Fenster, auch wenn es zu ist: So gehen Satzsprünge, und bei
         // geschlossenem Fenster begleitet ihn der Mini-Player.
@@ -1506,21 +1554,187 @@ impl App {
         }
         if !self.cfg.remember_text {
             let _ = std::fs::remove_file(path);
+            reading::clear();
             return;
         }
         let Some(source) = window::source() else {
             return;
         };
-        let pos = self
-            .follow
-            .filter(|f| f.pane == window::Pane::Text)
-            .map_or(source.selection.0, |f| f.pos);
+        let pos = self.reading_pos(&source);
+        self.store_doc(&source.content, pos);
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         if std::fs::write(&path, String::from_utf16_lossy(&source.content)).is_ok() {
             self.cfg.resume_pos = pos;
             self.cfg.save();
+        }
+    }
+
+    /// Merkt sich Lesestand und Lesezeichen der geöffneten Datei.
+    fn store_doc(&self, content: &[u16], pos: u32) {
+        let Some(doc) = &self.doc else { return };
+        if !self.cfg.remember_text || content.is_empty() {
+            return;
+        }
+        reading::store(reading::Entry {
+            path: doc.path.clone(),
+            key: doc.key.clone(),
+            position: reading::Mark {
+                pos,
+                snippet: reading::snippet(content, pos),
+            },
+            bookmarks: doc.bookmarks.clone(),
+        });
+    }
+
+    /// Lesestelle im Textfeld: das gerade gesprochene Wort, sonst die Schreibmarke.
+    fn reading_pos(&self, source: &window::Source) -> u32 {
+        self.follow
+            .filter(|f| f.pane == window::Pane::Text)
+            .map_or(source.selection.0, |f| f.pos)
+    }
+
+    /// Der Text im Fenster gehört ab jetzt zu keiner Datei mehr (vorher wird ihr Lesestand
+    /// gemerkt).
+    fn leave_doc(&mut self) {
+        if self.doc.is_none() && self.chapters.is_empty() {
+            return;
+        }
+        if self.doc.is_some() {
+            if let Some(source) = window::source() {
+                self.store_doc(&source.content, self.reading_pos(&source));
+            }
+        }
+        self.doc = None;
+        self.chapters.clear();
+        self.refresh_menu_bar();
+    }
+
+    /// Eine Datei steht jetzt im Fenster (`content` wie im Textfeld). Liefert die Stelle, an der
+    /// es weitergeht: den gemerkten Lesestand, sonst den Anfang.
+    fn open_doc(
+        &mut self,
+        path: String,
+        key: Option<String>,
+        chapters: Vec<DocChapter>,
+        content: &[u16],
+    ) -> u32 {
+        self.chapters = chapters;
+        let Some(key) = key else {
+            self.doc = None;
+            self.refresh_menu_bar();
+            return 0;
+        };
+        let saved = if self.cfg.remember_text {
+            reading::find(&path, &key)
+        } else {
+            None
+        };
+        let pos = saved
+            .as_ref()
+            .map_or(0, |entry| reading::find_mark(content, &entry.position));
+        let bookmarks = saved.map(|entry| entry.bookmarks).unwrap_or_default();
+        self.doc = Some(OpenDoc {
+            path,
+            key,
+            bookmarks,
+        });
+        self.refresh_menu_bar();
+        pos
+    }
+
+    /// Springt an eine Stelle im Textfeld. Beim Vorlesen geht es dort weiter, sonst wandert nur
+    /// die Schreibmarke (F5 liest dann ab dort).
+    fn jump_to(&mut self, target: u32) {
+        window::show();
+        let Some(source) = window::source() else {
+            return;
+        };
+        let target = target.min(source.content.len() as u32);
+        match self.follow.filter(|f| f.pane == window::Pane::Text) {
+            Some(follow) => {
+                self.tts.stop();
+                let end = if target < follow.end {
+                    follow.end
+                } else {
+                    source.content.len() as u32
+                };
+                self.speak_range(
+                    window::Pane::Text,
+                    &source.content,
+                    target,
+                    end,
+                    follow.restore,
+                );
+            }
+            None => window::mark(target, target),
+        }
+    }
+
+    fn goto_chapter(&mut self, index: usize) {
+        let Some(chapter) = self.chapters.get(index) else {
+            return;
+        };
+        let Some(source) = window::source() else {
+            return;
+        };
+        let target = reading::find_mark(&source.content, &chapter.mark);
+        self.jump_to(target);
+    }
+
+    /// Setzt ein Lesezeichen an der Lesestelle der geöffneten Datei und merkt es sich gleich.
+    fn add_bookmark(&mut self) {
+        let Some(source) = window::source() else {
+            return;
+        };
+        let pos = self.reading_pos(&source);
+        let Some(doc) = self.doc.as_mut() else { return };
+        reading::add_bookmark(
+            &mut doc.bookmarks,
+            reading::Mark {
+                pos,
+                snippet: reading::snippet(&source.content, pos),
+            },
+        );
+        self.store_doc(&source.content, pos);
+        self.refresh_menu_bar();
+    }
+
+    fn clear_bookmarks(&mut self) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        doc.bookmarks.clear();
+        if let Some(source) = window::source() {
+            self.store_doc(&source.content, self.reading_pos(&source));
+        }
+        self.refresh_menu_bar();
+    }
+
+    fn goto_bookmark(&mut self, index: usize) {
+        let Some(mark) = self.doc.as_ref().and_then(|doc| doc.bookmarks.get(index)) else {
+            return;
+        };
+        let Some(source) = window::source() else {
+            return;
+        };
+        let target = reading::find_mark(&source.content, mark);
+        self.jump_to(target);
+    }
+
+    /// Zum nächsten Kapitel bzw. an den Anfang des laufenden (kurz nach dem Anfang: des vorigen).
+    fn step_chapter(&mut self, forward: bool) {
+        let Some(source) = window::source() else {
+            return;
+        };
+        let pos = self.reading_pos(&source);
+        let mut starts: Vec<u32> = self
+            .chapters
+            .iter()
+            .map(|c| reading::find_mark(&source.content, &c.mark))
+            .collect();
+        starts.sort_unstable();
+        if let Some(target) = chapter_step(&starts, pos, forward) {
+            self.jump_to(target);
         }
     }
 
@@ -1547,6 +1761,7 @@ impl App {
     /// Zeigt die Anleitung im Fenster; mit `read` wird sie gleich vorgelesen.
     fn show_guide(&mut self, read: bool) {
         self.stop();
+        self.leave_doc();
         window::set_text(&self.guide());
         window::show();
         window::mark(0, 0);
@@ -1844,6 +2059,13 @@ impl App {
                 !saving,
                 false,
             );
+            item(
+                file,
+                base + CMD_EXPORT_CHAPTERS,
+                t("menu.export_chapters"),
+                !saving && !self.chapters.is_empty(),
+                false,
+            );
             separator(file);
             item(
                 file,
@@ -1941,6 +2163,64 @@ impl App {
                 &HSTRING::from(t("menu.speed")),
             );
             popup(t("menu.playback"), playback);
+
+            let goto = CreatePopupMenu().unwrap_or_default();
+            let has_chapters = !self.chapters.is_empty();
+            item(
+                goto,
+                base + CMD_NEXT_CHAPTER,
+                t("menu.next_chapter"),
+                has_chapters,
+                false,
+            );
+            item(
+                goto,
+                base + CMD_PREV_CHAPTER,
+                t("menu.prev_chapter"),
+                has_chapters,
+                false,
+            );
+            separator(goto);
+            if has_chapters {
+                for (i, chapter) in self.chapters.iter().enumerate() {
+                    item(
+                        goto,
+                        base + CMD_CHAPTER + i as u32,
+                        &chapter_label(chapter),
+                        true,
+                        false,
+                    );
+                }
+            } else {
+                item(goto, 0, t("menu.no_chapters"), false, false);
+            }
+            separator(goto);
+            // Lesezeichen gibt es nur für geöffnete Dateien; sie stehen in der Reihenfolge im Text.
+            item(
+                goto,
+                base + CMD_BOOKMARK_ADD,
+                t("menu.bookmark_add"),
+                self.doc.is_some(),
+                false,
+            );
+            let bookmarks = self.doc.as_ref().map_or(&[][..], |doc| &doc.bookmarks[..]);
+            for i in reading::bookmark_order(bookmarks) {
+                item(
+                    goto,
+                    base + CMD_BOOKMARK + i as u32,
+                    &reading::label(&bookmarks[i]),
+                    true,
+                    false,
+                );
+            }
+            item(
+                goto,
+                base + CMD_BOOKMARK_CLEAR,
+                t("menu.bookmarks_clear"),
+                !bookmarks.is_empty(),
+                false,
+            );
+            popup(t("menu.goto"), goto);
 
             // Nur Befehle; Mikrofon, Füllwörter und die KI selbst stehen in den Einstellungen.
             if self.cfg.assistant {
@@ -2198,6 +2478,17 @@ impl App {
                     self.set_summary_mode(*mode);
                 }
             }
+            CMD_NEXT_CHAPTER => self.step_chapter(true),
+            CMD_PREV_CHAPTER => self.step_chapter(false),
+            // Ebenfalls vor `CMD_LANGUAGE`.
+            _ if (CMD_CHAPTER..CMD_CHAPTER + CHAPTER_LIMIT as u32).contains(&cmd) => {
+                self.goto_chapter((cmd - CMD_CHAPTER) as usize);
+            }
+            CMD_BOOKMARK_ADD => self.add_bookmark(),
+            CMD_BOOKMARK_CLEAR => self.clear_bookmarks(),
+            _ if (CMD_BOOKMARK..CMD_BOOKMARK + reading::BOOKMARK_LIMIT as u32).contains(&cmd) => {
+                self.goto_bookmark((cmd - CMD_BOOKMARK) as usize);
+            }
             CMD_GUIDE_SHOW => self.show_guide(false),
             CMD_GUIDE_READ => self.show_guide(true),
             CMD_PREV => self.navigate(false),
@@ -2225,6 +2516,51 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Menüeintrag für ein Kapitel: eingerückt nach Ebene, gekürzt, `&` verdoppelt.
+fn chapter_label(chapter: &DocChapter) -> String {
+    let mut title: String = chapter.title.chars().take(70).collect();
+    if title.len() < chapter.title.len() {
+        title.push_str(" …");
+    }
+    let indent = "    ".repeat(chapter.level.saturating_sub(1) as usize);
+    format!("{indent}{}", title.replace('&', "&&"))
+}
+
+/// Ziel für „Nächstes/Voriges Kapitel“ bei Lesestelle `pos`; `starts` aufsteigend. Zurück geht
+/// es an den Anfang des laufenden Kapitels, kurz nach dem Anfang an den des vorigen.
+fn chapter_step(starts: &[u32], pos: u32, forward: bool) -> Option<u32> {
+    if forward {
+        return starts.iter().copied().find(|s| *s > pos);
+    }
+    let before: Vec<u32> = starts.iter().copied().filter(|s| *s <= pos).collect();
+    match before.as_slice() {
+        [.., previous, current] if pos - current < 3 => Some(*previous),
+        [current] if pos - current < 3 => None,
+        [.., current] => Some(*current),
+        [] => None,
+    }
+}
+
+/// Kapitel einer gelesenen Datei als Stellen im Textfeld (`content`: dessen Inhalt). `text` ist
+/// der Text, auf den sich die Positionen der Kapitel beziehen.
+fn doc_chapters(text: &str, chapters: Vec<documents::Chapter>, content: &[u16]) -> Vec<DocChapter> {
+    let ats: Vec<usize> = chapters.iter().map(|c| c.at).collect();
+    let positions = documents::utf16_crlf_positions(text, &ats);
+    chapters
+        .into_iter()
+        .zip(positions)
+        .take(CHAPTER_LIMIT)
+        .map(|(chapter, pos)| DocChapter {
+            title: chapter.title,
+            level: chapter.level,
+            mark: reading::Mark {
+                pos,
+                snippet: reading::snippet(content, pos),
+            },
+        })
+        .collect()
 }
 
 /// Untermenü „Letzte Diktate“: Anklicken kopiert in die Zwischenablage. `base` wie bei den
@@ -2380,6 +2716,11 @@ fn run(cmd: u32, selection: Option<String>) {
                 save_audio();
             }
         }
+        CMD_EXPORT_CHAPTERS => {
+            if PENDING_WAV.with(|cell| cell.borrow().is_none()) {
+                export_chapters();
+            }
+        }
         CMD_CLOSE_WINDOW => window::hide(),
         CMD_UNDO => window::edit(window::Edit::Undo),
         CMD_CUT => window::edit(window::Edit::Cut),
@@ -2387,7 +2728,10 @@ fn run(cmd: u32, selection: Option<String>) {
         CMD_PASTE => window::edit(window::Edit::Paste),
         CMD_SELECT_ALL => window::edit(window::Edit::SelectAll),
         CMD_CLEAR => {
-            with_app(App::stop);
+            with_app(|app| {
+                app.stop();
+                app.leave_doc();
+            });
             window::edit(window::Edit::Clear);
         }
         CMD_MANUAL => open_url(if i18n::current() == "de" {
@@ -2563,7 +2907,7 @@ fn load_file(path: String) {
         };
         let result = match edges_ai {
             // PDF mit KI-Prüfung: erst die schnelle Erkennung, dann fragt die KI nach dem Rest.
-            Some(provider) => documents::pdf_pages(&path, progress).map(|mut pages| {
+            Some(provider) => documents::pdf_pages(&path, progress).map(|(mut pages, outline)| {
                 if documents::SKIP_PAGE_EDGES.load(Ordering::Relaxed) {
                     documents::strip_edges(&mut pages);
                 }
@@ -2572,16 +2916,22 @@ fn load_file(path: String) {
                         documents::remove_lines(&mut pages, &lines, 3);
                     }
                 }
-                documents::join_pages(&pages)
+                documents::pdf_document(pages, &outline)
             }),
             None => documents::extract(&path, progress),
         }
-        .and_then(|text| {
-            if text.trim().is_empty() {
+        .and_then(|doc| {
+            if doc.text.trim().is_empty() {
                 Err(t("err.no_text_in_file").to_string())
             } else {
-                Ok(text)
+                Ok(doc)
             }
+        })
+        .map(|doc| LoadedFile {
+            key: reading::file_key(&path),
+            path: path.clone(),
+            text: doc.text,
+            chapters: doc.chapters,
         });
         *LOADED_FILE.lock().unwrap() = Some(result);
         post(WM_FILE_LOADED, 0, 0);
@@ -2617,11 +2967,20 @@ fn on_file_loaded() {
     LOADING.store(false, Ordering::Relaxed);
     window::set_title(None);
     match LOADED_FILE.lock().unwrap().take() {
-        Some(Ok(text)) => {
-            with_app(App::stop);
-            window::set_text(&to_crlf(&text));
+        Some(Ok(file)) => {
+            // Vorher den Lesestand der bisherigen Datei merken.
+            with_app(|app| {
+                app.stop();
+                app.leave_doc();
+            });
+            let text = to_crlf(&file.text);
+            window::set_text(&text);
             window::show();
-            window::mark(0, 0);
+            let content: Vec<u16> = text.encode_utf16().collect();
+            let chapters = doc_chapters(&file.text, file.chapters, &content);
+            let pos =
+                with_app(|app| app.open_doc(file.path, file.key, chapters, &content)).unwrap_or(0);
+            window::mark(pos, pos);
         }
         Some(Err(error)) => unsafe {
             MessageBoxW(
@@ -2799,7 +3158,10 @@ fn on_transcribe_done() {
             for (start, line) in &lines {
                 text.push_str(&format!("[{}] {line}\r\n", audio::timestamp(*start)));
             }
-            with_app(App::stop);
+            with_app(|app| {
+                app.stop();
+                app.leave_doc();
+            });
             window::set_text(&text);
             window::show();
             window::mark(0, 0);
@@ -3210,20 +3572,7 @@ fn save_audio() {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let mp3 = path.to_lowercase().ends_with(".mp3");
             if mp3 {
-                // Erst als WAV in einen eigenen Ordner, dann umwandeln. Nicht in %TEMP%: Dort halten
-                // manche Virenscanner (Trend Micro Apex One) solche Zwischendateien für Ransomware.
-                let cache = std::env::var_os("LOCALAPPDATA")
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir)
-                    .join("Vorleser")
-                    .join("cache");
-                let _ = std::fs::create_dir_all(&cache);
-                let wav = cache.join("export.wav");
-                let saved = tts::save_wav(voice.as_deref(), rate, &text, &wav.to_string_lossy())
-                    .is_ok()
-                    && mp3::wav_to_mp3(&wav, &path).is_ok();
-                let _ = std::fs::remove_file(&wav);
-                saved
+                save_mp3(voice.as_deref(), rate, &text, &path)
             } else {
                 tts::save_wav(voice.as_deref(), rate, &text, &path).is_ok()
             }
@@ -3236,6 +3585,238 @@ fn save_audio() {
                 LPARAM(0),
             );
         }
+    });
+}
+
+/// Spricht `text` in eine MP3-Datei. Erst als WAV in einen eigenen Ordner, dann umwandeln. Nicht
+/// in %TEMP%: Dort halten manche Virenscanner (Trend Micro Apex One) solche Zwischendateien für
+/// Ransomware. COM muss auf dem Thread schon laufen.
+fn save_mp3(voice: Option<&str>, rate: i32, text: &str, path: &str) -> bool {
+    let cache = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Vorleser")
+        .join("cache");
+    let _ = std::fs::create_dir_all(&cache);
+    let wav = cache.join("export.wav");
+    let saved = tts::save_wav(voice, rate, text, &wav.to_string_lossy()).is_ok()
+        && mp3::wav_to_mp3(&wav, path).is_ok();
+    let _ = std::fs::remove_file(&wav);
+    saved
+}
+
+/// Ein Stück Text für den kapitelweisen Export.
+#[derive(Debug, PartialEq)]
+struct ExportPart {
+    title: String,
+    start: u32,
+    end: u32,
+}
+
+/// Teilt den Text an den Kapiteln (Position, Ebene, Titel) für den Export. Geteilt wird an der
+/// obersten Ebene, die mindestens zwei Kapitel hat (sonst an allen). Text vor dem ersten Kapitel
+/// wird ein eigenes Stück `intro`; Stücke ohne Text fallen weg.
+fn export_parts(content: &[u16], chapters: &[(u32, u8, String)], intro: &str) -> Vec<ExportPart> {
+    let len = content.len() as u32;
+    let level = (1..=3)
+        .find(|l| chapters.iter().filter(|c| c.1 <= *l).count() >= 2)
+        .unwrap_or(3);
+    let mut starts: Vec<(u32, &str)> = chapters
+        .iter()
+        .filter(|c| c.1 <= level)
+        .map(|c| (c.0.min(len), c.2.as_str()))
+        .collect();
+    starts.sort_by_key(|s| s.0);
+    starts.dedup_by_key(|s| s.0);
+    if starts.first().is_some_and(|s| s.0 > 0) {
+        starts.insert(0, (0, intro));
+    }
+    let has_text = |start: u32, end: u32| {
+        String::from_utf16_lossy(&content[start as usize..end as usize])
+            .chars()
+            .any(char::is_alphanumeric)
+    };
+    let mut parts = Vec::new();
+    for (i, (start, title)) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).map_or(len, |next| next.0);
+        if has_text(*start, end) {
+            parts.push(ExportPart {
+                title: title.to_string(),
+                start: *start,
+                end,
+            });
+        }
+    }
+    parts
+}
+
+/// Dateiname für ein Kapitel: „<Name> - 03 - <Titel>.mp3“, ohne Zeichen, die Windows in
+/// Dateinamen nicht erlaubt.
+fn chapter_file_name(stem: &str, number: usize, total: usize, title: &str) -> String {
+    let width = total.to_string().len().max(2);
+    let title: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .take(60)
+        .collect();
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = title.trim_end_matches(['.', ' ']);
+    if title.is_empty() {
+        format!("{stem} - {number:0width$}.mp3")
+    } else {
+        format!("{stem} - {number:0width$} - {title}.mp3")
+    }
+}
+
+/// Speichert jedes Kapitel als eigene MP3-Datei im Ordner der gewählten Datei; ihr Name wird zum
+/// Anfang der Dateinamen. Titel, Name und Nummer kommen als ID3-Tag in die Dateien.
+fn export_chapters() {
+    let owner = window::visible();
+    let Some(source) = window::source() else {
+        return;
+    };
+    let Some((parts, name)) = with_app(|app| {
+        let chapters: Vec<(u32, u8, String)> = app
+            .chapters
+            .iter()
+            .map(|c| {
+                (
+                    reading::find_mark(&source.content, &c.mark),
+                    c.level,
+                    c.title.clone(),
+                )
+            })
+            .collect();
+        let name = app.doc.as_ref().and_then(|doc| {
+            std::path::Path::new(&doc.path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+        });
+        (
+            export_parts(&source.content, &chapters, t("app.chapter_intro")),
+            name.unwrap_or_else(|| "Hedgie".to_string()),
+        )
+    }) else {
+        return;
+    };
+    if parts.is_empty() {
+        unsafe {
+            MessageBoxW(
+                owner,
+                &HSTRING::from(t("app.text_field_empty")),
+                APP_NAME,
+                MB_ICONINFORMATION,
+            );
+        }
+        return;
+    }
+    let mut file = [0u16; 520];
+    let suggestion: String = name
+        .chars()
+        .map(|c| if "<>:\"/\\|?*".contains(c) { ' ' } else { c })
+        .take(200)
+        .collect();
+    for (slot, unit) in file
+        .iter_mut()
+        .zip(format!("{suggestion}.mp3").encode_utf16())
+    {
+        *slot = unit;
+    }
+    let title = HSTRING::from(t("app.export_chapters_title"));
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner.unwrap_or_default(),
+        lpstrFilter: w!("MP3 (*.mp3)\0*.mp3\0"),
+        lpstrFile: PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        lpstrDefExt: w!("mp3"),
+        Flags: OFN_PATHMUSTEXIST,
+        ..Default::default()
+    };
+    if !unsafe { GetSaveFileNameW(&mut dialog) }.as_bool() {
+        return;
+    }
+    let len = file
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(file.len());
+    let chosen = std::path::PathBuf::from(String::from_utf16_lossy(&file[..len]));
+    let folder = chosen
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    let stem = chosen
+        .file_stem()
+        .map_or_else(|| name.clone(), |s| s.to_string_lossy().into_owned());
+    let total = parts.len();
+    let files: Vec<String> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, part)| {
+            folder
+                .join(chapter_file_name(&stem, i + 1, total, &part.title))
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    if files.iter().any(|f| std::path::Path::new(f).exists()) {
+        let question =
+            HSTRING::from(t("app.export_overwrite").replace("{}", &folder.to_string_lossy()));
+        if unsafe { MessageBoxW(owner, &question, APP_NAME, MB_YESNO | MB_ICONQUESTION) } != IDYES {
+            return;
+        }
+    }
+    let Some((hwnd, voice, rate, texts)) = with_app(|app| {
+        let texts: Vec<String> = parts
+            .iter()
+            .map(|p| {
+                app.prepare(String::from_utf16_lossy(
+                    &source.content[p.start as usize..p.end as usize],
+                ))
+            })
+            .collect();
+        (
+            app.hwnd.0 as isize,
+            app.tts.current_voice_id(),
+            app.tts.current_rate(),
+            texts,
+        )
+    }) else {
+        return;
+    };
+    let titles: Vec<String> = parts.into_iter().map(|p| p.title).collect();
+    PENDING_WAV.with(|cell| *cell.borrow_mut() = Some(folder.to_string_lossy().into_owned()));
+    window::set_title(Some(t("app.saving_title")));
+    with_app(|app| app.refresh_menu_bar());
+    std::thread::spawn(move || {
+        let post = |msg: u32, wparam: usize, lparam: isize| unsafe {
+            let _ = PostMessageW(
+                Some(HWND(hwnd as *mut _)),
+                msg,
+                WPARAM(wparam),
+                LPARAM(lparam),
+            );
+        };
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let mut saved = true;
+        for (i, ((text, title), path)) in texts.iter().zip(&titles).zip(&files).enumerate() {
+            post(WM_EXPORT_PROGRESS, i + 1, total as isize);
+            if !save_mp3(voice.as_deref(), rate, text, path) {
+                saved = false;
+                break;
+            }
+            let _ = mp3::tag_file(path, title, &stem, i + 1, total);
+        }
+        post(WM_WAV_DONE, saved as usize, 0);
     });
 }
 
@@ -3439,6 +4020,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             ));
         }
         WM_TRANSCRIBE_DONE => on_transcribe_done(),
+        WM_EXPORT_PROGRESS => {
+            let title = t("app.exporting_chapter")
+                .replacen("{}", &wparam.0.to_string(), 1)
+                .replacen("{}", &lparam.0.to_string(), 1);
+            window::set_title(Some(&title));
+        }
         WM_AI_DELTA if wparam.0 == 1 => {
             // Der Anbieter ist ausgelastet; der Vorleser wartet und versucht es dann erneut.
             let seconds = ai::RETRY_WAIT.load(Ordering::Relaxed);
@@ -3604,11 +4191,14 @@ fn main() {
             (CONTROL, b'O' as u16, CMD_OPEN_FILE),
             (CONTROL, b'S' as u16, CMD_SAVE_WAV),
             (CONTROL, b'A' as u16, CMD_SELECT_ALL),
-            (KEY, 0x74, CMD_READ_WINDOW),   // F5
-            (KEY, 0x75, CMD_PAUSE),         // F6
-            (KEY, 0x76, CMD_STOP),          // F7
-            (ALT, 0x25, CMD_PREV),          // Alt+Links
-            (ALT, 0x27, CMD_NEXT),          // Alt+Rechts
+            (KEY, 0x74, CMD_READ_WINDOW),  // F5
+            (KEY, 0x75, CMD_PAUSE),        // F6
+            (KEY, 0x76, CMD_STOP),         // F7
+            (ALT, 0x25, CMD_PREV),         // Alt+Links
+            (ALT, 0x27, CMD_NEXT),         // Alt+Rechts
+            (ALT, 0x22, CMD_NEXT_CHAPTER), // Alt+Bild ab
+            (ALT, 0x21, CMD_PREV_CHAPTER), // Alt+Bild auf
+            (CONTROL, b'D' as u16, CMD_BOOKMARK_ADD),
             (KEY, 0x78, CMD_SUMMARIZE),     // F9
             (SHIFT, 0x78, CMD_READ_RESULT), // Umschalt+F9
             (KEY, 0x77, CMD_DICTATE),       // F8
@@ -3693,5 +4283,94 @@ mod tests {
         assert_eq!(speed_label(0), "1,0×");
         assert_eq!(speed_label(2), "1,2×");
         assert_eq!(speed_label(-6), "0,5×");
+    }
+
+    #[test]
+    fn steps_through_chapters() {
+        let starts = [10, 50, 90];
+        assert_eq!(chapter_step(&starts, 0, true), Some(10));
+        assert_eq!(chapter_step(&starts, 50, true), Some(90));
+        assert_eq!(chapter_step(&starts, 95, true), None);
+        // Zurück: an den Anfang des laufenden Kapitels, direkt am Anfang ins vorige.
+        assert_eq!(chapter_step(&starts, 70, false), Some(50));
+        assert_eq!(chapter_step(&starts, 51, false), Some(10));
+        assert_eq!(chapter_step(&starts, 10, false), None);
+        assert_eq!(chapter_step(&starts, 5, false), None);
+        assert_eq!(chapter_step(&[], 5, true), None);
+    }
+
+    #[test]
+    fn splits_text_for_chapter_export() {
+        let text: Vec<u16> = "Vorwort. Eins: Text. Eins-a. Zwei: Text."
+            .encode_utf16()
+            .collect();
+        let chapter = |pos: u32, level: u8, title: &str| (pos, level, title.to_string());
+        let chapters = [
+            chapter(9, 1, "Eins"),
+            chapter(21, 2, "Eins-a"),
+            chapter(29, 1, "Zwei"),
+        ];
+        let part = |title: &str, start: u32, end: u32| ExportPart {
+            title: title.into(),
+            start,
+            end,
+        };
+        // Geteilt wird an Ebene 1; der Text davor wird ein eigenes Stück.
+        assert_eq!(
+            export_parts(&text, &chapters, "Anfang"),
+            vec![
+                part("Anfang", 0, 9),
+                part("Eins", 9, 29),
+                part("Zwei", 29, 40)
+            ]
+        );
+        // Nur ein Kapitel auf Ebene 1: dann an Ebene 2.
+        let chapters = [
+            chapter(0, 1, "Buch"),
+            chapter(9, 2, "Eins"),
+            chapter(29, 2, "Zwei"),
+        ];
+        assert_eq!(
+            export_parts(&text, &chapters, "Anfang"),
+            vec![
+                part("Buch", 0, 9),
+                part("Eins", 9, 29),
+                part("Zwei", 29, 40)
+            ]
+        );
+        // Leere Stücke fallen weg.
+        let blank: Vec<u16> = "  \r\nText".encode_utf16().collect();
+        assert_eq!(
+            export_parts(&blank, &[chapter(4, 1, "A")], "Anfang"),
+            vec![part("A", 4, 8)]
+        );
+    }
+
+    #[test]
+    fn names_chapter_files() {
+        assert_eq!(
+            chapter_file_name("Buch", 3, 12, "Kapitel 3: Wer? Was/Wie..."),
+            "Buch - 03 - Kapitel 3 Wer Was Wie.mp3"
+        );
+        assert_eq!(
+            chapter_file_name("Buch", 7, 120, "A\tB"),
+            "Buch - 007 - A B.mp3"
+        );
+        assert_eq!(chapter_file_name("Buch", 1, 2, "???"), "Buch - 01.mp3");
+    }
+
+    #[test]
+    fn places_chapters_in_the_text_field() {
+        let text = "Vorwort\nKapitel & Ende\nText";
+        let content: Vec<u16> = to_crlf(text).encode_utf16().collect();
+        let chapters = vec![documents::Chapter {
+            title: "Kapitel & Ende".into(),
+            level: 2,
+            at: 8,
+        }];
+        let placed = doc_chapters(text, chapters, &content);
+        assert_eq!(placed[0].mark.pos, 9);
+        assert_eq!(placed[0].mark.snippet, "Kapitel & Ende");
+        assert_eq!(chapter_label(&placed[0]), "    Kapitel && Ende");
     }
 }

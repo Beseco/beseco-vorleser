@@ -4,7 +4,7 @@
 //! Text in Formular-Objekten. Seiten ohne lesbare Textebene (Scans, unbekannte Schriften)
 //! meldet [`Page::readable`] als `false`; die gehen dann an die Texterkennung.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Eine Zeile mit ihrer Höhe auf der Seite: 0 = oben, 1 = unten.
 #[derive(Clone, Debug, PartialEq)]
@@ -1119,13 +1119,203 @@ fn readable(lines: &[Line]) -> bool {
     letters >= 10 && unknown * 10 <= text.chars().count()
 }
 
+/// Ein Eintrag im Inhaltsverzeichnis einer PDF (in Acrobat „Lesezeichen“).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutlineItem {
+    pub title: String,
+    /// 1 = oberste Ebene; tiefer als 3 wird nicht gelesen.
+    pub level: u8,
+    /// Seite (ab 0), auf die der Eintrag zeigt.
+    pub page: Option<usize>,
+}
+
+/// Textstring einer PDF: UTF-16BE mit Kennung, sonst PDFDocEncoding (wie Windows-1252).
+fn text_string(obj: &Obj) -> String {
+    let Obj::Str(bytes) = obj else {
+        return String::new();
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|p| u16::from_be_bytes([p[0], p[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
+    bytes
+        .iter()
+        .map(|b| crate::documents::windows_1252(*b))
+        .collect()
+}
+
+impl Document {
+    fn catalog(&self) -> Option<&Obj> {
+        self.objects
+            .values()
+            .find(|o| o.get("Type").and_then(Obj::name) == Some("Catalog"))
+    }
+
+    /// Objektnummern der Seiten in Lesereihenfolge (für Sprungziele).
+    fn page_refs(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        if let Some(Obj::Ref(root)) = self.catalog().and_then(|c| c.get("Pages")) {
+            self.collect_page_refs(*root, &mut out, 0);
+        }
+        out
+    }
+
+    fn collect_page_refs(&self, number: u32, out: &mut Vec<u32>, depth: usize) {
+        if depth > 32 {
+            return;
+        }
+        let Some(node) = self.objects.get(&number) else {
+            return;
+        };
+        if node.get("Type").and_then(Obj::name) == Some("Page") {
+            out.push(number);
+        } else if let Some(Obj::Array(kids)) = self.get(node, "Kids") {
+            for kid in kids {
+                if let Obj::Ref(n) = kid {
+                    self.collect_page_refs(*n, out, depth + 1);
+                }
+            }
+        }
+    }
+
+    /// Das Inhaltsverzeichnis (bis Ebene 3) mit den Seiten, auf die es zeigt.
+    fn outline(&self) -> Vec<OutlineItem> {
+        let Some(catalog) = self.catalog() else {
+            return Vec::new();
+        };
+        let Some(root) = self.get(catalog, "Outlines") else {
+            return Vec::new();
+        };
+        let pages = self.page_refs();
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        self.outline_level(root.get("First"), 1, &pages, catalog, &mut out, &mut seen);
+        out
+    }
+
+    fn outline_level<'a>(
+        &'a self,
+        first: Option<&'a Obj>,
+        level: u8,
+        pages: &[u32],
+        catalog: &Obj,
+        out: &mut Vec<OutlineItem>,
+        seen: &mut HashSet<u32>,
+    ) {
+        let mut next = first;
+        while let Some(Obj::Ref(number)) = next {
+            // Kaputte Dateien können sich im Kreis verweisen.
+            if !seen.insert(*number) || out.len() >= 5000 {
+                return;
+            }
+            let Some(item) = self.objects.get(number) else {
+                return;
+            };
+            if level <= 3 {
+                let title = self.get(item, "Title").map(text_string).unwrap_or_default();
+                let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                let page = self
+                    .destination(item, catalog)
+                    .and_then(|target| pages.iter().position(|p| *p == target));
+                if !title.is_empty() {
+                    out.push(OutlineItem { title, level, page });
+                }
+                self.outline_level(item.get("First"), level + 1, pages, catalog, out, seen);
+            }
+            next = item.get("Next");
+        }
+    }
+
+    /// Seite (Objektnummer), auf die ein Eintrag zeigt: `/Dest` oder eine GoTo-Aktion.
+    fn destination(&self, item: &Obj, catalog: &Obj) -> Option<u32> {
+        let dest = match self.get(item, "Dest") {
+            Some(dest) => dest,
+            None => {
+                let action = self.get(item, "A")?;
+                if self.get(action, "S").and_then(Obj::name) != Some("GoTo") {
+                    return None;
+                }
+                self.get(action, "D")?
+            }
+        };
+        self.dest_page(dest, catalog, 0)
+    }
+
+    /// Ziel als Array `[Seite /XYZ …]`, als Wörterbuch mit `/D` oder benannt (über `/Dests` im
+    /// Katalog oder den Namensbaum `/Names /Dests`).
+    fn dest_page(&self, dest: &Obj, catalog: &Obj, depth: usize) -> Option<u32> {
+        if depth > 4 {
+            return None;
+        }
+        match self.resolve(dest) {
+            Obj::Array(items) => match items.first()? {
+                Obj::Ref(n) => Some(*n),
+                _ => None,
+            },
+            dict @ Obj::Dict(_) => self.dest_page(self.get(dict, "D")?, catalog, depth + 1),
+            Obj::Name(name) => {
+                let dests = self.get(catalog, "Dests")?;
+                self.dest_page(self.get(dests, name)?, catalog, depth + 1)
+            }
+            Obj::Str(name) => {
+                let tree = self
+                    .get(catalog, "Names")
+                    .and_then(|names| self.get(names, "Dests"))?;
+                let found = self.name_lookup(tree, name, 0)?;
+                self.dest_page(found, catalog, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    fn name_lookup<'a>(&'a self, node: &'a Obj, name: &[u8], depth: usize) -> Option<&'a Obj> {
+        if depth > 16 {
+            return None;
+        }
+        if let Some(Obj::Array(pairs)) = self.get(node, "Names") {
+            for pair in pairs.chunks(2) {
+                if let [key, value] = pair {
+                    if matches!(self.resolve(key), Obj::Str(k) if k.as_slice() == name) {
+                        return Some(self.resolve(value));
+                    }
+                }
+            }
+        }
+        if let Some(Obj::Array(kids)) = self.get(node, "Kids") {
+            for kid in kids {
+                if let Some(found) = self.name_lookup(self.resolve(kid), name, depth + 1) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+}
+
 /// Liest alle Seiten; `None`, wenn die Datei verschlüsselt ist oder keine Seiten findet.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn extract(data: &[u8]) -> Option<Vec<Page>> {
+    extract_with_outline(data).map(|(pages, _)| pages)
+}
+
+/// Wie [`extract`], dazu das Inhaltsverzeichnis (leer, wenn die Datei keines hat).
+pub fn extract_with_outline(data: &[u8]) -> Option<(Vec<Page>, Vec<OutlineItem>)> {
     // Verschlüsselte Dateien (auch ohne Kennwort zum Öffnen) liest die Texterkennung.
     if find(data, b"/Encrypt").is_some() {
         return None;
     }
     let doc = Document::parse(data);
+    let pages = read_pages(&doc)?;
+    Some((pages, doc.outline()))
+}
+
+fn read_pages(doc: &Document) -> Option<Vec<Page>> {
     let pages = doc.pages();
     if pages.is_empty() {
         return None;
@@ -1135,7 +1325,7 @@ pub fn extract(data: &[u8]) -> Option<Vec<Page>> {
             .iter()
             .map(|(page, resources, media)| {
                 let mut interpreter = Interpreter {
-                    doc: &doc,
+                    doc,
                     fonts: HashMap::new(),
                     runs: Vec::new(),
                 };
@@ -1166,9 +1356,15 @@ pub(crate) mod tests {
 
     /// Baut eine kleine PDF mit unkomprimierten Seiten (Zeilen von oben nach unten).
     pub(crate) fn sample_pdf(pages: &[Vec<&str>]) -> Vec<u8> {
+        sample_pdf_with(pages, "", &[])
+    }
+
+    /// Wie [`sample_pdf`]; `catalog` kommt zusätzlich in den Katalog, `extra` sind weitere
+    /// Objekte ab Nummer 4 + 2 × Seitenzahl.
+    fn sample_pdf_with(pages: &[Vec<&str>], catalog: &str, extra: &[&str]) -> Vec<u8> {
         let mut objects: Vec<String> = Vec::new();
         let page_ids: Vec<usize> = (0..pages.len()).map(|i| 4 + 2 * i).collect();
-        objects.push("<< /Type /Catalog /Pages 2 0 R >>".into());
+        objects.push(format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"));
         let kids: Vec<String> = page_ids.iter().map(|id| format!("{id} 0 R")).collect();
         objects.push(format!(
             "<< /Type /Pages /Kids [{}] /Count {} /MediaBox [0 0 595 842] >>",
@@ -1206,6 +1402,7 @@ pub(crate) mod tests {
                 content.len()
             ));
         }
+        objects.extend(extra.iter().map(|o| o.to_string()));
         let mut out = String::from("%PDF-1.4\n");
         for (i, body) in objects.iter().enumerate() {
             out.push_str(&format!("{} 0 obj\n{body}\nendobj\n", i + 1));
@@ -1262,6 +1459,47 @@ pub(crate) mod tests {
         pdf.extend_from_slice(b"\nendstream endobj\ntrailer << /Root 1 0 R >>\n");
         let pages = extract(&pdf).unwrap();
         assert_eq!(pages[0].lines[0].text, "Häij H");
+    }
+
+    #[test]
+    fn reads_outline() {
+        let pdf = sample_pdf_with(
+            &[vec!["Einleitung", "Text"], vec!["Mehr Text"]],
+            "/Outlines 8 0 R /Names << /Dests 12 0 R >>",
+            &[
+                "<< /Type /Outlines /First 9 0 R /Last 11 0 R >>",
+                "<< /Title (Einleitung) /Parent 8 0 R /Next 11 0 R /First 10 0 R /Dest [4 0 R /XYZ 0 800 0] >>",
+                "<< /Title <FEFF00DC0062006500720020> /Parent 9 0 R /A << /S /GoTo /D [6 0 R /Fit] >> >>",
+                "<< /Title (Anhang) /Parent 8 0 R /Dest (anhang) >>",
+                "<< /Names [(anhang) [6 0 R /Fit]] >>",
+            ],
+        );
+        let (pages, outline) = extract_with_outline(&pdf).unwrap();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(
+            outline,
+            vec![
+                OutlineItem {
+                    title: "Einleitung".into(),
+                    level: 1,
+                    page: Some(0)
+                },
+                OutlineItem {
+                    title: "Über".into(),
+                    level: 2,
+                    page: Some(1)
+                },
+                OutlineItem {
+                    title: "Anhang".into(),
+                    level: 1,
+                    page: Some(1)
+                },
+            ]
+        );
+        assert!(extract_with_outline(&sample_pdf(&[vec!["Ohne"]]))
+            .unwrap()
+            .1
+            .is_empty());
     }
 
     #[test]

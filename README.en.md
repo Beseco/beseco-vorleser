@@ -50,7 +50,8 @@ Windows does not let a program add an entry to the regular right-click menu of o
 - **Always on top:** the window can stay above other windows
 - **Voices:** all installed Windows voices, grouped by language; English text is read with an English voice and German text with a German one automatically (can be turned off)
 - **Text clean-up:** joins wrapped PDF lines, removes hyphenation, shortens links
-- **Audio export:** save text as an MP3 or WAV file
+- **Audio export:** save text as an MP3 or WAV file; books and long documents also chapter by chapter (File → Save chapters as separate MP3 files), one file "Name - 01 - Chapter title.mp3" per chapter with title, album and track number as ID3 tag
+- **Audiobook mode:** Hedgie detects chapters – in EPUBs from the table of contents, in Word and OpenDocument from the headings (levels 1–3), in HTML from h1–h3, in PDFs from the bookmarks. They are listed in the "Go to" menu; Alt+Page Down / Alt+Page Up jumps to the next or previous chapter. Ctrl+D adds a bookmark, listed in the same menu. When you open a file again, Hedgie continues where you left off
 - **Autostart:** optionally start with Windows
 - **Light or dark:** follows Windows or fixed to "Light" or "Dark" (Tools → Settings → General → Theme)
 - **Navigation and resume:** Alt+← / Alt+→ jumps by sentence, F5 reads from the cursor, and after stopping or restarting it continues where you left off
@@ -102,7 +103,7 @@ Hedgie collects no data. It goes online in only two cases: the update check (at 
 
 To read the selection, Hedgie uses the Windows accessibility interface. Where that is not available, it briefly copies the text through the clipboard and restores the previous clipboard content.
 
-Settings are stored in `%APPDATA%\Vorleser\settings.ini`. To continue later where you left off, Hedgie stores the window's text on exit in `%APPDATA%\Vorleser\letzter-text.txt`; this can be turned off in the settings, which deletes the file.
+Settings are stored in `%APPDATA%\Vorleser\settings.ini`. To continue later where you left off, Hedgie stores the window's text on exit in `%APPDATA%\Vorleser\letzter-text.txt`, and for the last 50 opened files the reading position and bookmarks in `%APPDATA%\Vorleser\lesestand.json` (path, size and checksum of the file, plus a short text snippet per position). This can be turned off in the settings, which deletes both files.
 
 ### Corporate networks
 
