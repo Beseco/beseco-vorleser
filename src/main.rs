@@ -35,6 +35,7 @@ mod pdf;
 mod piper;
 mod player;
 mod reading;
+mod richtext;
 mod selection;
 mod settings;
 mod snip;
@@ -288,6 +289,8 @@ struct LoadedFile {
     key: Option<String>,
     text: String,
     chapters: Vec<documents::Chapter>,
+    /// Überschriften für die Darstellung im Textblatt.
+    headings: Vec<documents::Heading>,
 }
 
 /// Die Datei, deren Text gerade im Fenster steht.
@@ -2543,6 +2546,17 @@ fn chapter_step(starts: &[u32], pos: u32, forward: bool) -> Option<u32> {
     }
 }
 
+/// Überschriften einer gelesenen Datei als Bereiche im Textfeld (UTF-16 mit CR LF).
+fn doc_headings(text: &str, headings: &[documents::Heading]) -> Vec<richtext::Heading> {
+    let ats: Vec<usize> = headings.iter().flat_map(|h| [h.at, h.end]).collect();
+    let positions = documents::utf16_crlf_positions(text, &ats);
+    headings
+        .iter()
+        .zip(positions.chunks(2))
+        .map(|(h, pos)| (pos[0], pos[1], h.level))
+        .collect()
+}
+
 /// Kapitel einer gelesenen Datei als Stellen im Textfeld (`content`: dessen Inhalt). `text` ist
 /// der Text, auf den sich die Positionen der Kapitel beziehen.
 fn doc_chapters(text: &str, chapters: Vec<documents::Chapter>, content: &[u16]) -> Vec<DocChapter> {
@@ -2936,6 +2950,7 @@ fn load_file(path: String) {
                 path: path.clone(),
                 text: doc.text,
                 chapters: doc.chapters,
+                headings: doc.headings,
             });
         *LOADED_FILE.lock().unwrap() = Some(result);
         post(WM_FILE_LOADED, 0, 0);
@@ -2978,7 +2993,7 @@ fn on_file_loaded() {
                 app.leave_doc();
             });
             let text = to_crlf(&file.text);
-            window::set_text(&text);
+            window::set_document(&text, &doc_headings(&file.text, &file.headings));
             window::show();
             let content: Vec<u16> = text.encode_utf16().collect();
             let chapters = doc_chapters(&file.text, file.chapters, &content);
