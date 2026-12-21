@@ -158,6 +158,21 @@ Die Tests der Sprachausgabe sprechen stumm über das Standard-Audiogerät und br
 
 Geplante Erweiterungen stehen in [TODO.md](TODO.md), Änderungen je Version in [CHANGELOG.md](CHANGELOG.md).
 
+## Veröffentlichen
+
+Gebaut und veröffentlicht wird auf GitHub (dort gibt es Windows-Rechner). Der eigene Server
+git.va15.de spiegelt jeden Stand von `main` und alle Tags automatisch nach GitHub
+(Forgejo „Push-Mirror“). Die Abläufe auf git.va15.de sind abgeschaltet.
+
+- **Prüfung (CI):** läuft auf GitHub bei jedem Stand von `main` und bei Pull Requests.
+- **Testfassung bauen (nichts wird öffentlich):** auf GitHub unter *Actions → Release → Run workflow*
+  starten. Setup und portable ZIP liegen danach als Artefakt am Lauf.
+- **Öffentliche Version:** Versionsnummer in `Cargo.toml` und Abschnitt in `CHANGELOG.md` anpassen,
+  dann den Tag setzen (`git tag v0.8.2 && git push origin v0.8.2` auf git.va15.de). Die Spiegelung
+  trägt den Tag nach GitHub, der Ablauf *Release* baut und legt die öffentliche Veröffentlichung an;
+  danach bieten installierte Hedgies das Update an. Tags erst nach Freigabe setzen und nie für
+  ungetestete Stände.
+
 ## Lizenz und Kontakt
 
 Hedgie ist freie Software unter der [GNU General Public License, Version 3](LICENSE).
