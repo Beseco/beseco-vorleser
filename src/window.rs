@@ -33,8 +33,16 @@ use windows::Win32::UI::Controls::{
     ODS_SELECTED,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SystemParametersInfoForDpi};
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
-use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_INSERT, VK_MENU, VK_SHIFT,
+};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, DragFinish, DragQueryFileW, SetWindowSubclass, HDROP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, GetCursorPos, TrackPopupMenu, MF_SEPARATOR, MF_STRING,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CONTEXTMENU, WM_KEYDOWN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateAcceleratorTableW, CreateWindowExW, DefWindowProcW, DestroyMenu, DrawMenuBar,
     GetClientRect, GetMenu, GetMenuBarInfo, GetMenuItemInfoW, GetWindowRect, GetWindowTextLengthW,
@@ -55,6 +63,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::i18n::t;
 use crate::paint::{self, Align, Canvas, Color, Icon};
+use crate::richtext;
 use crate::theme::{self, Palette};
 
 // Im windows-Crate nur über weitere Features erreichbar, daher hier von Hand.
@@ -66,6 +75,78 @@ const EM_REPLACESEL: u32 = 0x00C2;
 const EM_SCROLLCARET: u32 = 0x00B7;
 const EM_SETLIMITTEXT: u32 = 0x00C5;
 const EM_SETMARGINS: u32 = 0x00D3;
+const EM_SETRECT: u32 = 0x00B3;
+// RichEdit (Textblatt), im windows-Crate nur mit einem weiteren Feature.
+const EM_EXGETSEL: u32 = 0x0434;
+const EM_EXLIMITTEXT: u32 = 0x0435;
+const EM_EXSETSEL: u32 = 0x0437;
+const EM_PASTESPECIAL: u32 = 0x0440;
+const EM_SETBKGNDCOLOR: u32 = 0x0443;
+const EM_SETCHARFORMAT: u32 = 0x0444;
+const EM_SETEVENTMASK: u32 = 0x0445;
+const EM_GETTEXTEX: u32 = 0x045E;
+const EM_GETTEXTLENGTHEX: u32 = 0x045F;
+const EM_SETTEXTEX: u32 = 0x0461;
+const EM_SETTYPOGRAPHYOPTIONS: u32 = 0x04CA;
+const EM_GETZOOM: u32 = 0x04E0;
+const EM_SETZOOM: u32 = 0x04E1;
+const EN_CHANGE: u32 = 0x0300;
+const ENM_CHANGE: isize = 0x0001;
+const ES_NOOLEDRAGDROP: u32 = 0x0008;
+const GT_USECRLF: u32 = 1;
+const GTL_USECRLF: u32 = 1;
+const GTL_PRECISE: u32 = 2;
+const GTL_NUMCHARS: u32 = 8;
+const ST_KEEPUNDO: u32 = 1;
+const ST_SELECTION: u32 = 2;
+const SCF_DEFAULT: usize = 0;
+const SCF_ALL: usize = 4;
+const CFM_COLOR: u32 = 0x4000_0000;
+const CFM_FACE: u32 = 0x2000_0000;
+const CFM_SIZE: u32 = 0x8000_0000;
+const TO_ADVANCEDTYPOGRAPHY: usize = 1;
+const CF_UNICODETEXT: usize = 13;
+const CP_UNICODE: u32 = 1200;
+
+#[repr(C)]
+struct CharRange {
+    min: i32,
+    max: i32,
+}
+
+#[repr(C)]
+struct CharFormat {
+    size: u32,
+    mask: u32,
+    effects: u32,
+    height: i32,
+    offset: i32,
+    color: u32,
+    charset: u8,
+    pitch: u8,
+    face: [u16; 32],
+}
+
+#[repr(C)]
+struct GetTextEx {
+    bytes: u32,
+    flags: u32,
+    codepage: u32,
+    default_char: *const u8,
+    used_default: *mut i32,
+}
+
+#[repr(C)]
+struct GetTextLengthEx {
+    flags: u32,
+    codepage: u32,
+}
+
+#[repr(C)]
+struct SetTextEx {
+    flags: u32,
+    codepage: u32,
+}
 /// Menüleiste selbst zeichnen (undokumentiert, aber seit Windows Vista stabil): nötig, damit sie
 /// im dunklen Modus nicht hell bleibt.
 const WM_UAHDRAWMENU: u32 = 0x0091;
@@ -138,6 +219,8 @@ const TABS: [Tab; 3] = [Tab::Summary, Tab::Dictate, Tab::Correct];
 struct Controls {
     window: HWND,
     edit: HWND,
+    /// Ist das Textblatt ein RichEdit-Feld (Überschriften, Abstände)? Sonst ein einfaches.
+    rich: bool,
     read: HWND,
     /// Unsichtbar; „Pause“ ist der große Knopf, solange vorgelesen wird.
     pause: HWND,
@@ -263,6 +346,11 @@ thread_local! {
     static PROGRESS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static VOICE: RefCell<String> = const { RefCell::new(String::new()) };
     static SPEED: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Zeilenumbrüche im Textblatt ([`richtext::breaks`]) und die Länge im RichEdit-Feld, für
+    /// die sie gelten; `None` nach jeder Änderung.
+    static BREAKS: RefCell<Option<(u32, Vec<u32>)>> = const { RefCell::new(None) };
+    /// Zuletzt gesetzter Textbereich im Textblatt (Breite, Höhe, dpi).
+    static COLUMN: Cell<(i32, i32, i32)> = const { Cell::new((0, 0, 0)) };
 }
 
 fn controls() -> Option<Controls> {
@@ -387,10 +475,25 @@ pub fn create(icon: HICON, on_command: fn(u32, u32), on_drop: fn(String)) -> Opt
         let edit_style = tab
             | WS_VSCROLL.0
             | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL) as u32;
+        // Das Textblatt als RichEdit-Feld (Teil von Windows), damit Überschriften und Absätze
+        // wie in einer Lese-App aussehen; fehlt es, bleibt es beim einfachen Textfeld.
+        let rich = LoadLibraryW(w!("Msftedit.dll")).is_ok();
+        let edit = if rich {
+            child(w!("RICHEDIT50W"), edit_style | ES_NOOLEDRAGDROP, 0)
+        } else {
+            child(w!("EDIT"), edit_style, 0)
+        };
+        let rich = rich && !edit.is_invalid();
+        let edit = if edit.is_invalid() {
+            child(w!("EDIT"), edit_style, 0)
+        } else {
+            edit
+        };
         // Die Reihenfolge der Erzeugung ist die Tab-Reihenfolge.
         let c = Controls {
             window,
-            edit: child(w!("EDIT"), edit_style, 0),
+            edit,
+            rich,
             tabs: ID_TABS.map(button),
             chips_label: label(0),
             chips: ID_CHIPS.map(button),
@@ -422,7 +525,19 @@ pub fn create(icon: HICON, on_command: fn(u32, u32), on_drop: fn(String)) -> Opt
             let _ = ShowWindow(control, SW_HIDE);
         }
         // Ohne Grenze fasst ein Textfeld nur rund 30 000 Zeichen.
-        SendMessageW(c.edit, EM_SETLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(0)));
+        if c.rich {
+            SendMessageW(c.edit, EM_EXLIMITTEXT, None, Some(LPARAM(0x7FFF_FFFE)));
+            SendMessageW(c.edit, EM_SETEVENTMASK, None, Some(LPARAM(ENM_CHANGE)));
+            SendMessageW(
+                c.edit,
+                EM_SETTYPOGRAPHYOPTIONS,
+                Some(WPARAM(TO_ADVANCEDTYPOGRAPHY)),
+                Some(LPARAM(TO_ADVANCEDTYPOGRAPHY as isize)),
+            );
+            let _ = SetWindowSubclass(c.edit, Some(rich_proc), 1, 0);
+        } else {
+            SendMessageW(c.edit, EM_SETLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
         SendMessageW(c.result, EM_SETLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(0)));
         CONTROLS.with(|cell| cell.set(Some(c)));
         ON_COMMAND.with(|cell| cell.set(Some(on_command)));
@@ -487,6 +602,11 @@ unsafe fn apply_look(c: &Controls) {
         result_font,
     };
     for child in c.children() {
+        // Im RichEdit-Feld setzt WM_SETFONT die Schrift des ganzen Textes (auch der
+        // Überschriften); dort gilt stattdessen die Grundschrift aus `rich_look`.
+        if child == c.edit && c.rich {
+            continue;
+        }
         let font = if child == c.edit {
             text_font
         } else if child == c.result {
@@ -501,14 +621,19 @@ unsafe fn apply_look(c: &Controls) {
             Some(LPARAM(1)),
         );
     }
-    // Innenabstand im Textblatt.
-    let margin = (24 * dpi / 96) as isize;
-    SendMessageW(
-        c.edit,
-        EM_SETMARGINS,
-        Some(WPARAM(3)),
-        Some(LPARAM(margin | margin << 16)),
-    );
+    // Innenabstand im Textblatt (den Textbereich setzt `set_column`).
+    if c.rich {
+        rich_look(c.edit, p);
+    } else {
+        let margin = (24 * dpi / 96) as isize;
+        SendMessageW(
+            c.edit,
+            EM_SETMARGINS,
+            Some(WPARAM(3)),
+            Some(LPARAM(margin | margin << 16)),
+        );
+    }
+    COLUMN.with(|col| col.set((0, 0, 0)));
     let small = (12 * dpi / 96) as isize;
     SendMessageW(
         c.result,
@@ -885,6 +1010,7 @@ pub fn insert_text(text: &str) {
             Some(WPARAM(1)),
             Some(LPARAM(text.as_ptr() as isize)),
         );
+        BREAKS.with(|b| b.borrow_mut().take());
         SendMessageW(c.edit, EM_SCROLLCARET, None, None);
     }
 }
@@ -1061,6 +1187,9 @@ pub fn source() -> Option<Source> {
 pub fn source_of(pane: Pane) -> Option<Source> {
     let c = controls()?;
     let edit = c.edit_of(pane);
+    if pane == Pane::Text && c.rich {
+        return unsafe { rich_source(edit) };
+    }
     unsafe {
         let mut content = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
         let len = GetWindowTextW(edit, &mut content) as usize;
@@ -1086,6 +1215,43 @@ pub fn set_text(text: &str) {
 }
 
 pub fn set_text_in(pane: Pane, text: &str) {
+    if pane == Pane::Text {
+        set_document(text, &[]);
+        return;
+    }
+    set_plain(pane, text);
+}
+
+/// Text ins Textblatt, mit hervorgehobenen Überschriften (Anfang, Ende in UTF-16 mit CR LF,
+/// Ebene). Der Text selbst bleibt Zeichen für Zeichen gleich.
+pub fn set_document(text: &str, headings: &[richtext::Heading]) {
+    let Some(c) = controls() else { return };
+    if !c.rich {
+        set_plain(Pane::Text, text);
+        return;
+    }
+    let rtf = richtext::document(text, headings, palette().text.0);
+    let mut bytes = rtf.into_bytes();
+    bytes.push(0);
+    let options = SetTextEx {
+        flags: ST_KEEPUNDO | ST_SELECTION,
+        codepage: 0,
+    };
+    unsafe {
+        set_rich_selection(c.edit, 0, -1);
+        SendMessageW(
+            c.edit,
+            EM_SETTEXTEX,
+            Some(WPARAM(&options as *const SetTextEx as usize)),
+            Some(LPARAM(bytes.as_ptr() as isize)),
+        );
+        BREAKS.with(|b| b.borrow_mut().take());
+        set_rich_selection(c.edit, 0, 0);
+        SendMessageW(c.edit, EM_SCROLLCARET, None, None);
+    }
+}
+
+fn set_plain(pane: Pane, text: &str) {
     if let Some(c) = controls() {
         let edit = c.edit_of(pane);
         let text = HSTRING::from(text);
@@ -1131,6 +1297,16 @@ pub fn mark(start: u32, end: u32) {
 pub fn mark_in(pane: Pane, start: u32, end: u32) {
     if let Some(c) = controls() {
         let edit = c.edit_of(pane);
+        if pane == Pane::Text && c.rich {
+            unsafe {
+                let (start, end) = with_breaks(edit, |b| {
+                    (richtext::to_rich(b, start), richtext::to_rich(b, end))
+                });
+                set_rich_selection(edit, start as i32, end as i32);
+                SendMessageW(edit, EM_SCROLLCARET, None, None);
+            }
+            return;
+        }
         unsafe {
             SendMessageW(
                 edit,
@@ -1319,6 +1495,7 @@ unsafe fn layout(c: &Controls) -> Areas {
         card.right - card.left - px(2),
         card.bottom - card.top - px(28),
     );
+    set_column(c, dpi);
 
     let mut areas = Areas {
         card,
@@ -1781,6 +1958,7 @@ unsafe fn apply_result(c: &Controls) {
         Some(WPARAM(1)),
         Some(LPARAM(text.as_ptr() as isize)),
     );
+    BREAKS.with(|b| b.borrow_mut().take());
     let _ = SetFocus(Some(c.edit));
 }
 
@@ -1998,6 +2176,280 @@ unsafe fn control_colors(c: &Controls, hdc: HDC, control: HWND, edit: bool) -> L
     LRESULT(brush.map_or(0, |b| b.0 as isize))
 }
 
+/// Grundschrift, Farben und Hintergrund des RichEdit-Textblatts.
+unsafe fn rich_look(edit: HWND, p: Palette) {
+    SendMessageW(
+        edit,
+        EM_SETBKGNDCOLOR,
+        Some(WPARAM(0)),
+        Some(LPARAM(p.surface.colorref().0 as isize)),
+    );
+    let mut format = CharFormat {
+        size: size_of::<CharFormat>() as u32,
+        mask: CFM_COLOR | CFM_FACE | CFM_SIZE,
+        effects: 0,
+        // In Twips: halbe Punkt × 10.
+        height: richtext::BODY_SIZE as i32 * 10,
+        offset: 0,
+        color: p.text.colorref().0,
+        charset: 0,
+        pitch: 0,
+        face: [0; 32],
+    };
+    for (i, unit) in richtext::BODY_FONT.encode_utf16().take(31).enumerate() {
+        format.face[i] = unit;
+    }
+    SendMessageW(
+        edit,
+        EM_SETCHARFORMAT,
+        Some(WPARAM(SCF_DEFAULT)),
+        Some(LPARAM(&format as *const CharFormat as isize)),
+    );
+    // Vorhandener Text: nur die Farbe (hell/dunkel), Schriften und Größen bleiben.
+    let colour = CharFormat {
+        mask: CFM_COLOR,
+        ..format
+    };
+    SendMessageW(
+        edit,
+        EM_SETCHARFORMAT,
+        Some(WPARAM(SCF_ALL)),
+        Some(LPARAM(&colour as *const CharFormat as isize)),
+    );
+}
+
+/// Textbereich im Textblatt: eine Spalte von höchstens rund 70 Zeichen, mittig, mit Luft.
+unsafe fn set_column(c: &Controls, dpi: i32) {
+    let mut client = RECT::default();
+    let _ = GetClientRect(c.edit, &mut client);
+    let size = (client.right, client.bottom, dpi);
+    if COLUMN.with(|col| col.get()) == size {
+        return;
+    }
+    COLUMN.with(|col| col.set(size));
+    let px = |value: i32| value * dpi / 96;
+    let column = px(660);
+    let side = px(28).max((client.right - column) / 2);
+    let area = RECT {
+        left: side,
+        top: px(8),
+        right: (client.right - side).max(side + px(40)),
+        bottom: client.bottom,
+    };
+    SendMessageW(
+        c.edit,
+        EM_SETRECT,
+        Some(WPARAM(0)),
+        Some(LPARAM(&area as *const RECT as isize)),
+    );
+    // Auch die Ränder außerhalb des neuen Bereichs neu zeichnen.
+    let _ = InvalidateRect(Some(c.edit), None, true);
+}
+
+unsafe fn set_rich_selection(edit: HWND, start: i32, end: i32) {
+    let range = CharRange {
+        min: start,
+        max: end,
+    };
+    SendMessageW(
+        edit,
+        EM_EXSETSEL,
+        None,
+        Some(LPARAM(&range as *const CharRange as isize)),
+    );
+}
+
+/// Länge des Textes im RichEdit-Feld; mit `crlf` zählt ein Umbruch als zwei Zeichen.
+unsafe fn rich_length(edit: HWND, crlf: bool) -> u32 {
+    let query = GetTextLengthEx {
+        flags: GTL_PRECISE | GTL_NUMCHARS | if crlf { GTL_USECRLF } else { 0 },
+        codepage: CP_UNICODE,
+    };
+    let len = SendMessageW(
+        edit,
+        EM_GETTEXTLENGTHEX,
+        Some(WPARAM(&query as *const GetTextLengthEx as usize)),
+        None,
+    );
+    len.0.max(0) as u32
+}
+
+/// Text des RichEdit-Felds mit CR LF als Umbruch (wie beim einfachen Textfeld).
+unsafe fn rich_content(edit: HWND) -> Vec<u16> {
+    let len = rich_length(edit, true) as usize;
+    let mut content = vec![0u16; len + 1];
+    let query = GetTextEx {
+        bytes: ((len + 1) * 2) as u32,
+        flags: GT_USECRLF,
+        codepage: CP_UNICODE,
+        default_char: std::ptr::null(),
+        used_default: std::ptr::null_mut(),
+    };
+    let got = SendMessageW(
+        edit,
+        EM_GETTEXTEX,
+        Some(WPARAM(&query as *const GetTextEx as usize)),
+        Some(LPARAM(content.as_mut_ptr() as isize)),
+    );
+    content.truncate((got.0.max(0) as usize).min(len));
+    content
+}
+
+unsafe fn rich_source(edit: HWND) -> Option<Source> {
+    let content = rich_content(edit);
+    let breaks = richtext::breaks(&content);
+    let mut range = CharRange { min: 0, max: 0 };
+    SendMessageW(
+        edit,
+        EM_EXGETSEL,
+        None,
+        Some(LPARAM(&mut range as *mut CharRange as isize)),
+    );
+    let len = content.len() as u32;
+    let start = richtext::from_rich(&breaks, range.min.max(0) as u32).min(len);
+    let end = richtext::from_rich(&breaks, range.max.max(0) as u32).min(len);
+    BREAKS.with(|b| *b.borrow_mut() = Some((rich_length(edit, false), breaks)));
+    Some(Source {
+        content,
+        selection: (start, end),
+    })
+}
+
+/// Ruft `f` mit den Zeilenumbrüchen des Textblatts auf; liest sie nur nach Änderungen neu.
+unsafe fn with_breaks<R>(edit: HWND, f: impl FnOnce(&[u32]) -> R) -> R {
+    let len = rich_length(edit, false);
+    let fresh = BREAKS.with(|b| b.borrow().as_ref().is_some_and(|(l, _)| *l == len));
+    if !fresh {
+        let breaks = richtext::breaks(&rich_content(edit));
+        BREAKS.with(|b| *b.borrow_mut() = Some((len, breaks)));
+    }
+    BREAKS.with(|b| f(b.borrow().as_ref().map_or(&[][..], |(_, list)| list)))
+}
+
+/// Ändert die Schriftgröße im Textblatt (Strg + Plus/Minus/0), wie Strg+Mausrad.
+unsafe fn zoom(edit: HWND, key: u16) {
+    let (mut num, mut den) = (0i32, 0i32);
+    SendMessageW(
+        edit,
+        EM_GETZOOM,
+        Some(WPARAM(&mut num as *mut i32 as usize)),
+        Some(LPARAM(&mut den as *mut i32 as isize)),
+    );
+    let percent = if num > 0 && den > 0 {
+        num * 100 / den
+    } else {
+        100
+    };
+    let percent = match key {
+        0x30 | 0x60 => 100,
+        0xBB | 0x6B => (percent + 10).min(400),
+        _ => (percent - 10).max(50),
+    };
+    SendMessageW(
+        edit,
+        EM_SETZOOM,
+        Some(WPARAM(percent as usize)),
+        Some(LPARAM(100)),
+    );
+}
+
+/// Kontextmenü des Textblatts (das RichEdit-Feld hat keins).
+unsafe fn rich_menu(edit: HWND, lparam: LPARAM) {
+    let Ok(menu) = CreatePopupMenu() else { return };
+    let entries: [(u32, &str); 5] = [
+        (1, "menu.undo"),
+        (2, "menu.cut"),
+        (3, "menu.copy"),
+        (4, "menu.paste"),
+        (5, "menu.select_all"),
+    ];
+    for (id, key) in entries {
+        if id == 2 || id == 5 {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        }
+        let _ = AppendMenuW(menu, MF_STRING, id as usize, &HSTRING::from(t(key)));
+    }
+    let mut at = POINT {
+        x: (lparam.0 & 0xFFFF) as i16 as i32,
+        y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+    };
+    if lparam.0 == -1 {
+        let _ = GetCursorPos(&mut at);
+    }
+    let chosen = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        at.x,
+        at.y,
+        None,
+        edit,
+        None,
+    );
+    let _ = DestroyMenu(menu);
+    match chosen.0 {
+        1 => SendMessageW(edit, WM_UNDO, None, None),
+        2 => SendMessageW(edit, WM_CUT, None, None),
+        3 => SendMessageW(edit, WM_COPY, None, None),
+        4 => SendMessageW(edit, WM_PASTE, None, None),
+        5 => SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))),
+        _ => LRESULT(0),
+    };
+}
+
+/// Das RichEdit-Textblatt: Einfügen nur als reiner Text, keine Formatierungs-Tasten
+/// (Strg+B, Strg+E …), Strg + Plus/Minus/0 für die Schriftgröße, eigenes Kontextmenü.
+extern "system" fn rich_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    unsafe {
+        let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+        let alt = GetKeyState(VK_MENU.0 as i32) < 0;
+        let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+        match msg {
+            WM_PASTE => {
+                SendMessageW(hwnd, EM_PASTESPECIAL, Some(WPARAM(CF_UNICODETEXT)), None);
+                return LRESULT(0);
+            }
+            WM_CONTEXTMENU => {
+                rich_menu(hwnd, lparam);
+                return LRESULT(0);
+            }
+            WM_KEYDOWN if ctrl && !alt => {
+                let key = wparam.0 as u16;
+                match key {
+                    // Strg+V
+                    0x56 => {
+                        SendMessageW(hwnd, WM_PASTE, None, None);
+                        return LRESULT(0);
+                    }
+                    0xBB | 0x6B | 0xBD | 0x6D | 0x30 | 0x60 => {
+                        zoom(hwnd, key);
+                        return LRESULT(0);
+                    }
+                    // Formatierung: fett, kursiv, unterstrichen, Ausrichtung, Zeilenabstand,
+                    // Schriftgröße, Hoch-/Tiefstellen, Textrichtung.
+                    0x42 | 0x49 | 0x55 | 0x45 | 0x4C | 0x52 | 0x4A | 0x31 | 0x32 | 0x35 | 0xDB
+                    | 0xDD | 0xBE => return LRESULT(0),
+                    // Strg+Umschalt+A (alles groß).
+                    0x41 if shift => return LRESULT(0),
+                    _ => {}
+                }
+            }
+            WM_KEYDOWN if shift && !ctrl && wparam.0 as u16 == VK_INSERT.0 => {
+                SendMessageW(hwnd, WM_PASTE, None, None);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, msg, wparam, lparam)
+    }
+}
+
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let Some(c) = controls() else {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
@@ -2065,6 +2517,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     (wparam.0 & 0xffff) as u32,
                     ((wparam.0 >> 16) & 0xffff) as u32,
                 );
+                if code == EN_CHANGE && lparam.0 == c.edit.0 as isize {
+                    BREAKS.with(|b| b.borrow_mut().take());
+                }
                 if id == ID_CANCEL {
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 } else if !own_command(&c, id) {
@@ -2120,6 +2575,84 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn no_command(_: u32, _: u32) {}
+    fn no_drop(_: String) {}
+
+    /// Echtes Fenster mit RichEdit-Textblatt: Text und Positionen (Mitlesen, Lesezeichen)
+    /// stimmen nach dem Laden mit Überschriften genau. Braucht eine Fensteroberfläche, daher
+    /// nur auf Wunsch: `cargo test -- --ignored rich_text_field`.
+    /// Mit `HEDGIE_SHOW_FILE` (Datei) und `HEDGIE_SHOW_SECONDS` bleibt das Fenster mit der Datei
+    /// offen, etwa für ein Bildschirmfoto; dunkel mit `VORLESER_TEST=1 VORLESER_THEME=dark`.
+    #[test]
+    #[ignore]
+    fn rich_text_field_keeps_positions() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, PeekMessageW, TranslateMessage, PM_REMOVE,
+        };
+        enable_visual_styles();
+        let window = create(HICON::default(), no_command, no_drop).expect("Fenster");
+        let c = controls().unwrap();
+        assert!(c.rich, "RichEdit fehlt");
+        show();
+        let text = "Kapitel eins\r\nLila\r\nErster Absatz mit Ä und 𝄞.\r\n\r\nZweiter {Absatz} \\ hier.\r\nEnde";
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        set_document(text, &[(0, 12, 1), (14, 18, 2)]);
+        let loaded = source().unwrap();
+        assert_eq!(String::from_utf16_lossy(&loaded.content), text);
+        for start in 0..wide.len() as u32 {
+            if wide[start as usize] == 10 {
+                continue;
+            }
+            let end = (start + 3).min(wide.len() as u32);
+            mark(start, end);
+            let got = source_of(Pane::Text).unwrap().selection;
+            let want_end = if wide.get(end as usize) == Some(&10) {
+                end + 1
+            } else {
+                end
+            };
+            assert_eq!(got, (start, want_end), "Markierung ab {start}");
+        }
+        // Tippen bzw. Einfügen ändert den Text; die Umrechnung folgt.
+        mark(0, 0);
+        insert_text("Neu");
+        let typed = source().unwrap();
+        assert!(String::from_utf16_lossy(&typed.content).starts_with("Neu"));
+        mark(5, 7);
+        assert_eq!(source_of(Pane::Text).unwrap().selection, (5, 7));
+
+        if let Ok(path) = std::env::var("HEDGIE_SHOW_FILE") {
+            let doc = crate::documents::extract(&path, |_, _| true).expect("Datei");
+            let text = crate::to_crlf(&doc.text);
+            set_document(&text, &crate::doc_headings(&doc.text, &doc.headings));
+            // Gleich nach der ersten Überschrift weiter unten, wie beim Mitlesen.
+            let content = source().unwrap().content;
+            assert_eq!(String::from_utf16_lossy(&content), text);
+            let at = std::env::var("HEDGIE_SHOW_AT")
+                .ok()
+                .and_then(|s| text.find(&s))
+                .map(|i| text[..i].encode_utf16().count() as u32)
+                .unwrap_or(0);
+            mark(at, at + 5);
+            let seconds: u64 = std::env::var("HEDGIE_SHOW_SECONDS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+            while std::time::Instant::now() < until {
+                let mut msg = MSG::default();
+                unsafe {
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+        }
+        let _ = window;
+    }
 
     #[test]
     fn joins_dictated_sections() {

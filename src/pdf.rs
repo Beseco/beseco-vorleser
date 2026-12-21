@@ -506,7 +506,15 @@ impl Document {
             .find(|o| o.get("Type").and_then(Obj::name) == Some("Catalog"));
         let mut result = Vec::new();
         if let Some(root) = catalog.and_then(|c| self.get(c, "Pages")) {
-            self.collect_pages(root, None, [0.0, 0.0, 612.0, 792.0], &mut result, 0);
+            let mut budget = TREE_BUDGET;
+            self.collect_pages(
+                root,
+                None,
+                [0.0, 0.0, 612.0, 792.0],
+                &mut result,
+                0,
+                &mut budget,
+            );
         }
         result
     }
@@ -518,10 +526,12 @@ impl Document {
         media: [f64; 4],
         out: &mut Vec<(Obj, Obj, [f64; 4])>,
         depth: usize,
+        budget: &mut usize,
     ) {
-        if depth > 32 {
+        if depth > 32 || *budget == 0 {
             return;
         }
+        *budget -= 1;
         let resources = self.get(node, "Resources").or(resources);
         let media = match self.get(node, "MediaBox") {
             Some(Obj::Array(items)) if items.len() == 4 => {
@@ -540,7 +550,14 @@ impl Document {
             _ => {
                 if let Some(Obj::Array(kids)) = self.get(node, "Kids") {
                     for kid in kids {
-                        self.collect_pages(self.resolve(kid), resources, media, out, depth + 1);
+                        self.collect_pages(
+                            self.resolve(kid),
+                            resources,
+                            media,
+                            out,
+                            depth + 1,
+                            budget,
+                        );
                     }
                 }
             }
@@ -1161,15 +1178,17 @@ impl Document {
     fn page_refs(&self) -> Vec<u32> {
         let mut out = Vec::new();
         if let Some(Obj::Ref(root)) = self.catalog().and_then(|c| c.get("Pages")) {
-            self.collect_page_refs(*root, &mut out, 0);
+            let mut budget = TREE_BUDGET;
+            self.collect_page_refs(*root, &mut out, 0, &mut budget);
         }
         out
     }
 
-    fn collect_page_refs(&self, number: u32, out: &mut Vec<u32>, depth: usize) {
-        if depth > 32 {
+    fn collect_page_refs(&self, number: u32, out: &mut Vec<u32>, depth: usize, budget: &mut usize) {
+        if depth > 32 || *budget == 0 {
             return;
         }
+        *budget -= 1;
         let Some(node) = self.objects.get(&number) else {
             return;
         };
@@ -1178,7 +1197,7 @@ impl Document {
         } else if let Some(Obj::Array(kids)) = self.get(node, "Kids") {
             for kid in kids {
                 if let Obj::Ref(n) = kid {
-                    self.collect_page_refs(*n, out, depth + 1);
+                    self.collect_page_refs(*n, out, depth + 1, budget);
                 }
             }
         }
@@ -1267,17 +1286,25 @@ impl Document {
                 let tree = self
                     .get(catalog, "Names")
                     .and_then(|names| self.get(names, "Dests"))?;
-                let found = self.name_lookup(tree, name, 0)?;
+                let mut budget = TREE_BUDGET / 10;
+                let found = self.name_lookup(tree, name, 0, &mut budget)?;
                 self.dest_page(found, catalog, depth + 1)
             }
             _ => None,
         }
     }
 
-    fn name_lookup<'a>(&'a self, node: &'a Obj, name: &[u8], depth: usize) -> Option<&'a Obj> {
-        if depth > 16 {
+    fn name_lookup<'a>(
+        &'a self,
+        node: &'a Obj,
+        name: &[u8],
+        depth: usize,
+        budget: &mut usize,
+    ) -> Option<&'a Obj> {
+        if depth > 16 || *budget == 0 {
             return None;
         }
+        *budget -= 1;
         if let Some(Obj::Array(pairs)) = self.get(node, "Names") {
             for pair in pairs.chunks(2) {
                 if let [key, value] = pair {
@@ -1289,7 +1316,7 @@ impl Document {
         }
         if let Some(Obj::Array(kids)) = self.get(node, "Kids") {
             for kid in kids {
-                if let Some(found) = self.name_lookup(self.resolve(kid), name, depth + 1) {
+                if let Some(found) = self.name_lookup(self.resolve(kid), name, depth + 1, budget) {
                     return Some(found);
                 }
             }
@@ -1297,6 +1324,9 @@ impl Document {
         None
     }
 }
+
+/// Obergrenze für besuchte Knoten je Baum: schützt vor Dateien, deren Bäume sich selbst verweisen.
+const TREE_BUDGET: usize = 100_000;
 
 /// Liest alle Seiten; `None`, wenn die Datei verschlüsselt ist oder keine Seiten findet.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1459,6 +1489,23 @@ pub(crate) mod tests {
         pdf.extend_from_slice(b"\nendstream endobj\ntrailer << /Root 1 0 R >>\n");
         let pages = extract(&pdf).unwrap();
         assert_eq!(pages[0].lines[0].text, "Häij H");
+    }
+
+    #[test]
+    fn self_referencing_trees_do_not_hang() {
+        let pdf = sample_pdf_with(
+            &[vec!["Text"]],
+            "/Outlines 8 0 R /Names << /Dests 10 0 R >>",
+            &[
+                "<< /Type /Outlines /First 9 0 R /Last 9 0 R >>",
+                "<< /Title (Kapitel) /Parent 8 0 R /Dest (x) >>",
+                "<< /Kids [10 0 R 10 0 R] >>",
+            ],
+        );
+        let start = std::time::Instant::now();
+        let (pages, _) = extract_with_outline(&pdf).unwrap();
+        assert_eq!(pages.len(), 1);
+        assert!(start.elapsed().as_secs() < 5);
     }
 
     #[test]

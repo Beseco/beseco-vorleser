@@ -4,12 +4,15 @@ Alle nennenswerten Änderungen an Hedgie (bis 0.5 „Vorleser“). Die Versionsn
 
 ## Unveröffentlicht
 
+- Neu: Beim Zusammenfassen langer Texte zeigt das Ergebnisfeld jetzt „Lese Teil x von y“, einen Fortschrittsbalken und die ungefähre Restzeit (ab dem zweiten Teil); kurze Texte zeigen „Wird zusammengefasst …“
 - Neu: Läuft das Vordergrundfenster mit Administratorrechten, zeigt Hedgie jetzt einen Hinweis, statt still nichts zu tun (Windows blockiert dort Markierung und Diktat)
 - **Hörbuch-Modus:** Beim erneuten Öffnen einer Datei geht es an der zuletzt gelesenen Stelle weiter (für die letzten 50 Dateien, gespeichert in `%APPDATA%\Vorleser\lesestand.json`; abschaltbar zusammen mit „Text und Lesestand merken“)
 - Neu: Hedgie erkennt Kapitel – EPUB über das Inhaltsverzeichnis, DOCX/ODT an den Überschriften 1–3, HTML an h1–h3, PDF an den Lesezeichen. Das neue Menü **Gehe zu** listet sie; ein Klick springt hin, beim Vorlesen geht es dort weiter. Alt+Bild ab / Alt+Bild auf: nächstes bzw. voriges Kapitel
 - Neu: **Lesezeichen** mit Strg+D setzen, im Menü „Gehe zu“ anspringen oder alle entfernen (bis zu 20 je Datei, bleiben beim erneuten Öffnen erhalten)
 - Neu: **Kapitel einzeln als MP3 speichern** (Datei-Menü): je Kapitel eine Datei „Name - 01 - Kapiteltitel.mp3“ mit Titel, Album und Nummer als ID3-Tag
 - Dokumente ohne erkennbare Kapitel werden gelesen wie bisher
+- **Schöneres Lesefenster:** Kapitelüberschriften erscheinen groß und fett, Absätze haben Abstand, 1,5-facher Zeilenabstand, die Textspalte ist auf rund 70 Zeichen begrenzt und mittig, Fließtext in Georgia. Schriftgröße mit Strg+Mausrad oder Strg+Plus/Minus (Strg+0 zurück). Eingefügter Text kommt immer ohne Formatierung ins Textblatt; der vorgelesene Text bleibt unverändert
+- Behoben: Manche E-Books (z. B. von Rowohlt/Bookwire) brachten Hedgie beim Öffnen zum Absturz – ausgelöst durch ein geschütztes Leerzeichen direkt vor Anführungszeichen wie „»“. Solche Bücher öffnen sich jetzt normal. Geht beim Einlesen einer Datei trotzdem etwas schief, meldet Hedgie „Die Datei lässt sich nicht lesen.“ statt sich zu beenden
 
 ## 0.7.3 – 2026-12-10
 

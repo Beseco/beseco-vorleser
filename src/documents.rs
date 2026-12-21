@@ -23,18 +23,30 @@ pub struct Chapter {
     pub at: usize,
 }
 
+/// Überschrift im Text, nur für die Darstellung im Lesefenster (größer und fett).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heading {
+    /// Byte-Positionen im Text: erstes Zeichen und Ende der Überschrift.
+    pub at: usize,
+    pub end: usize,
+    /// 1–3 wie bei [`Chapter`].
+    pub level: u8,
+}
+
 /// Text einer Datei mit ihren Kapitelanfängen (leer, wenn die Datei keine erkennen lässt).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extracted {
     pub text: String,
     pub chapters: Vec<Chapter>,
+    /// Überschriften für die Darstellung, aufsteigend.
+    pub headings: Vec<Heading>,
 }
 
 impl Extracted {
     fn plain(text: String) -> Extracted {
         Extracted {
             text,
-            chapters: Vec::new(),
+            ..Default::default()
         }
     }
 }
@@ -46,6 +58,13 @@ const MARK: char = '\u{E000}';
 const END: char = '\u{E001}';
 const MARK_STR: &str = "\u{E000}";
 const END_LINE: &str = "\u{E001}\n";
+// Überschriften, die kein Kapitel sind (in E-Books mit Inhaltsverzeichnis), nur für die
+// Darstellung: `HEAD[0..3]` am Anfang je nach Ebene, `HEAD_END` am Ende.
+const HEAD: [char; 3] = ['\u{E002}', '\u{E003}', '\u{E004}'];
+const HEAD_END: char = '\u{E005}';
+const HEAD_STR: [&str; 3] = ["\u{E002}", "\u{E003}", "\u{E004}"];
+const MARK_HEAD_STR: [&str; 3] = ["\u{E000}\u{E002}", "\u{E000}\u{E003}", "\u{E000}\u{E004}"];
+const HEAD_END_LINE: &str = "\u{E005}\n";
 
 /// Zu jedem `MARK` im Text, in derselben Reihenfolge: Titel (sonst der Text bis `END` bzw. bis
 /// zum Zeilenende) und Ebene.
@@ -438,7 +457,11 @@ fn entities(text: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+        // Byteweise suchen: Die Grenze von 12 Bytes kann mitten in einem Zeichen wie „»“ liegen.
+        let Some(end) = rest.as_bytes()[..rest.len().min(12)]
+            .iter()
+            .position(|&b| b == b';')
+        else {
             out.push('&');
             rest = &rest[1..];
             continue;
@@ -493,7 +516,7 @@ fn entities(text: &str) -> String {
 }
 
 fn is_marker(c: char) -> bool {
-    c == MARK || c == END
+    ('\u{E000}'..='\u{E005}').contains(&c)
 }
 
 /// Geht die Tags eines XML-Dokuments durch. `on_tag` erhält den Namen (mit `/` vorn bei
@@ -602,6 +625,9 @@ fn finish(text: &str, heads: &[Head]) -> Extracted {
     // Je Marke: Anfang im bereinigten Text und, falls es ein `END` gibt, das Ende der Überschrift.
     let mut found: Vec<(usize, Option<usize>)> = Vec::new();
     let mut open: Option<usize> = None;
+    // Überschriften nur für die Darstellung: Anfang, Ende, Ebene.
+    let mut shown: Vec<(usize, usize, u8)> = Vec::new();
+    let mut open_head: Option<(usize, u8)> = None;
     for ch in text.chars() {
         match ch {
             MARK => {
@@ -612,6 +638,15 @@ fn finish(text: &str, heads: &[Head]) -> Extracted {
                 if let Some(i) = open.take() {
                     found[i].1 = Some(clean.len());
                 }
+            }
+            HEAD_END => {
+                if let Some((start, level)) = open_head.take() {
+                    shown.push((start, clean.len(), level));
+                }
+            }
+            c if HEAD.contains(&c) => {
+                let level = HEAD.iter().position(|h| *h == c).unwrap_or(0) as u8 + 1;
+                open_head = Some((clean.len(), level));
             }
             c => clean.push(c),
         }
@@ -626,16 +661,26 @@ fn finish(text: &str, heads: &[Head]) -> Extracted {
         else {
             continue;
         };
+        let line_end = clean[at..].find('\n').map_or(clean.len(), |i| at + i);
         let title = match &head.title {
             Some(title) => title.clone(),
-            None => {
-                let line_end = clean[at..].find('\n').map_or(clean.len(), |i| at + i);
-                clean[at..end.unwrap_or(line_end).max(at)].to_string()
-            }
+            None => clean[at..end.unwrap_or(line_end).max(at)].to_string(),
         };
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         if title.is_empty() {
             continue;
+        }
+        // Als Überschrift dargestellt wird ein Kapitel mit Ende (Überschrift im Dokument) oder
+        // eines, dessen Zeile nur aus dem Titel besteht.
+        let line = &clean[at..line_end];
+        let heading_end = match end {
+            Some(end) => Some(end.max(at)),
+            None => {
+                (line.len() <= 200 && heading_key(line) == heading_key(&title)).then_some(line_end)
+            }
+        };
+        if let Some(end) = heading_end {
+            shown.push((at, end, head.level.clamp(1, 3)));
         }
         chapters.push(Chapter {
             title,
@@ -644,13 +689,40 @@ fn finish(text: &str, heads: &[Head]) -> Extracted {
         });
         positions.push(at);
     }
+    // Leerraum am Rand der Überschriften gehört nicht dazu; leere fallen weg.
+    let mut headings: Vec<(usize, usize, u8)> = shown
+        .into_iter()
+        .filter_map(|(start, end, level)| {
+            let part = &clean[start..end];
+            let at = start + part.find(|c: char| !c.is_whitespace())?;
+            let end = start + part.trim_end().len();
+            Some((at, end, level))
+        })
+        .collect();
+    headings.sort_by_key(|h| h.0);
+    headings.dedup_by(|later, earlier| later.0 < earlier.1.max(earlier.0 + 1));
+    let count = positions.len();
+    positions.extend(headings.iter().flat_map(|h| [h.0, h.1]));
     let text = tidy_mapped(&clean, &mut positions);
-    for (chapter, at) in chapters.iter_mut().zip(positions) {
-        chapter.at = at;
+    for (chapter, at) in chapters.iter_mut().zip(&positions) {
+        chapter.at = *at;
     }
+    let headings = headings
+        .iter()
+        .zip(positions[count..].chunks(2))
+        .map(|(h, pos)| Heading {
+            at: pos[0],
+            end: pos[1].max(pos[0]),
+            level: h.2,
+        })
+        .collect();
     // Mehrere Kapitel an derselben Stelle (Inhaltsverzeichnis und Überschrift): das erste gilt.
     chapters.dedup_by(|later, earlier| later.at == earlier.at);
-    Extracted { text, chapters }
+    Extracted {
+        text,
+        chapters,
+        headings,
+    }
 }
 
 /// Ebene einer Überschrift (1–3) aus dem Namen oder der Kennung einer Word-Formatvorlage:
@@ -808,8 +880,12 @@ fn percent_decode(text: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(value) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
+        // Byteweise: Nach dem `%` kann ein Zeichen aus mehreren Bytes stehen.
+        if bytes[i] == b'%' {
+            let digits = bytes
+                .get(i + 1..i + 3)
+                .and_then(|d| std::str::from_utf8(d).ok());
+            if let Some(value) = digits.and_then(|d| u8::from_str_radix(d, 16).ok()) {
                 out.push(value);
                 i += 3;
                 continue;
@@ -1120,21 +1196,24 @@ fn html_raw(html: &str, mut marks: Marks, heads: &mut Vec<Head>) -> String {
         "dd",
         "dt",
     ];
-    // Ist gerade eine Überschrift mit Marke offen?
+    // Ist gerade eine Überschrift mit Marke offen? Bzw. eine nur für die Darstellung?
     let mut heading = false;
+    let mut display = false;
     let text = walk_xml(
         html,
         |tag, full| {
             // Zeilenumbruch am Ende eines Blocks (und bei <br>), nicht zusätzlich am Anfang.
             let closing = tag.starts_with('/');
             let name = tag.trim_start_matches('/').to_ascii_lowercase();
+            let level = name
+                .strip_prefix('h')
+                .and_then(|l| l.parse::<u8>().ok())
+                .filter(|l| (1..=3).contains(l));
             if !closing {
                 match &mut marks {
                     Marks::None => {}
                     Marks::Headings => {
-                        if let Some(level @ 1..=3) =
-                            name.strip_prefix('h').and_then(|l| l.parse::<u8>().ok())
-                        {
+                        if let Some(level) = level {
                             if !heading {
                                 heading = true;
                                 heads.push(Head::level(level));
@@ -1144,17 +1223,31 @@ fn html_raw(html: &str, mut marks: Marks, heads: &mut Vec<Head>) -> String {
                     }
                     Marks::Anchors(anchors) => {
                         let id = attribute(full, "id").or_else(|| attribute(full, "name"));
-                        if let Some(i) = id.and_then(|id| anchors.iter().position(|(f, _)| f == id))
-                        {
+                        let anchor = id.and_then(|id| anchors.iter().position(|(f, _)| f == id));
+                        if let Some(i) = anchor {
                             heads.push(anchors.remove(i).1);
+                        }
+                        if let Some(level) = level.filter(|_| !display) {
+                            display = true;
+                            let i = level as usize - 1;
+                            return Some(if anchor.is_some() {
+                                MARK_HEAD_STR[i]
+                            } else {
+                                HEAD_STR[i]
+                            });
+                        }
+                        if anchor.is_some() {
                             return Some(MARK_STR);
                         }
                     }
                 }
             }
-            if closing && heading && matches!(name.as_str(), "h1" | "h2" | "h3") {
+            if closing && level.is_some() && heading {
                 heading = false;
                 Some(END_LINE)
+            } else if closing && level.is_some() && display {
+                display = false;
+                Some(HEAD_END_LINE)
             } else if name == "br" || (closing && BLOCKS.contains(&name.as_str())) {
                 Some("\n")
             } else if closing && (name == "td" || name == "th") {
@@ -1589,6 +1682,111 @@ mod tests {
     use crate::zip::build;
 
     #[test]
+    fn entities_next_to_multibyte_characters() {
+        // Die Suche nach dem `;` endete früher bei Byte 12 – mitten im „»“ (Absturz).
+        assert_eq!(entities("&#x00A0;Wo »ja«"), "\u{a0}Wo »ja«");
+        assert_eq!(entities("&Wo bist d»"), "&Wo bist d»");
+        assert_eq!(entities("&amp;😀😀😀"), "&😀😀😀");
+        assert_eq!(percent_decode("a%ä%41b%4"), "a%äAb%4");
+        assert_eq!(
+            percent_decode("Kapitel%20eins.xhtml%"),
+            "Kapitel eins.xhtml%"
+        );
+    }
+
+    /// Aufbau wie bei E-Books von Bookwire/Rowohlt: EPUB 3 mit Navigationsdokument und NCX,
+    /// Seite in einem Unterordner, Sprungmarke im Inhaltsverzeichnis, geschützte Leerzeichen als
+    /// `&#x00A0;` direkt vor Anführungszeichen und Emojis im Text.
+    #[test]
+    fn reads_epub_like_bookwire_export() {
+        let container = r#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?><package version="3.0"><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="chapter1" href="chapter1.xhtml" media-type="application/xhtml+xml"/><item id="chapter2" href="chapter2.xhtml" media-type="application/xhtml+xml"/><item id="inbook-page-1" href="BookwireInBookPromotion/inbook-page-1.xhtml" media-type="application/xhtml+xml"/>
+</manifest><spine toc="ncx">
+	<itemref idref="chapter1"/>
+	<itemref idref="chapter2"/>
+	<itemref idref="inbook-page-1" />
+</spine></package>"#;
+        let nav = r##"<html><body><nav id="toc" epub:type="toc"><ol class="lvl_1"><li><a href="chapter1.xhtml">«Louisa. Wo ist ...</a></li><li><a href="chapter2.xhtml">Kapitel eins</a><ol class="lvl_2"><li><a href="chapter2.xhtml#k_1">Lila</a></li></ol></li></ol></nav><nav epub:type="landmarks"><ol><li><a href="chapter1.xhtml">Textanfang</a></li></ol></nav></body></html>"##;
+        let ncx = r#"<ncx><navMap><navPoint id="n1"><navLabel><text>Falsch</text></navLabel><content src="chapter1.xhtml"/></navPoint></navMap></ncx>"#;
+        let data = build(&[
+            ("mimetype", "application/epub+zip"),
+            ("META-INF/container.xml", container),
+            ("META-INF/com.apple.ibooks.display-options.xml", "<display_options/>"),
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/toc.xhtml", nav),
+            ("OEBPS/toc.ncx", ncx),
+            ("OEBPS/chapter1.xhtml", "<html><body><p>«Louisa.&#x00A0;Wo »ist« das?» 🙂</p></body></html>"),
+            ("OEBPS/chapter2.xhtml", "<html><body><h2>Kapitel eins</h2><p>Erst.</p><h3 id=\"k_1\">Lila</h3><p>Dann&#x00A0;»Lila«.</p></body></html>"),
+            ("OEBPS/BookwireInBookPromotion/inbook-page-1.xhtml", "<html><body><p>Mehr&#x00A0;Bücher&#x00A0;» <img src=\"9783644010000.jpg\"/></p></body></html>"),
+        ]);
+        let document = epub(&data).unwrap();
+        let text = &document.text;
+        assert_eq!(
+            *text,
+            "«Louisa. Wo »ist« das?» 🙂\n\nKapitel eins\nErst.\nLila\nDann »Lila«.\n\nMehr Bücher »"
+        );
+        assert_eq!(
+            document.chapters,
+            vec![
+                Chapter {
+                    title: "«Louisa. Wo ist ...".into(),
+                    level: 1,
+                    at: 0
+                },
+                chapter("Kapitel eins", 1, text),
+                chapter("Lila", 2, text),
+            ]
+        );
+        // Überschriften für die Darstellung: h2 und h3, nicht der lange erste Absatz.
+        assert_eq!(shown(&document), vec![("Kapitel eins", 2), ("Lila", 3)]);
+    }
+
+    /// Text und Ebene der Überschriften für die Darstellung.
+    fn shown(document: &Extracted) -> Vec<(&str, u8)> {
+        document
+            .headings
+            .iter()
+            .map(|h| (&document.text[h.at..h.end], h.level))
+            .collect()
+    }
+
+    #[test]
+    fn marks_headings_for_display() {
+        // HTML, DOCX und ODT: die Überschriften der Kapitel.
+        let html =
+            html_document("<p>Vor</p><h1> Erster  Teil </h1><p>Text</p><h3>Drei</h3><h4>Vier</h4>");
+        assert_eq!(shown(&html), vec![("Erster Teil", 1), ("Drei", 3)]);
+        let xml = r#"<office:document-content><office:body><office:text><text:h text:outline-level="2">Teil</text:h><text:p>Mehr.</text:p></office:text></office:body></office:document-content>"#;
+        let document = odt(&build(&[("content.xml", xml)])).unwrap();
+        assert_eq!(shown(&document), vec![("Teil", 2)]);
+        // Ohne Überschriften keine.
+        assert!(html_document("<p>Nur Text</p>").headings.is_empty());
+    }
+
+    #[test]
+    fn marks_epub_headings_outside_the_toc() {
+        let container =
+            r#"<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>"#;
+        let opf = r#"<package><manifest><item id="a" href="a.xhtml" media-type="x"/><item id="b" href="b.xhtml" media-type="x"/><item id="nav" href="nav.xhtml" media-type="x" properties="nav"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>"#;
+        let nav = r#"<nav epub:type="toc"><ol><li><a href="a.xhtml">Erstes Kapitel</a></li><li><a href="b.xhtml">Zwei</a></li></ol></nav>"#;
+        let data = build(&[
+            ("META-INF/container.xml", container),
+            ("content.opf", opf),
+            ("nav.xhtml", nav),
+            // Kapitelüberschrift als Absatz, darin eine Überschrift ohne Eintrag im Verzeichnis.
+            ("a.xhtml", "<body><p class=\"title\">Erstes  Kapitel</p><p>Text.</p><h2>Zwischentitel</h2><p>Mehr.</p></body>"),
+            // Eintrag zeigt auf einen langen Absatz: keine Überschrift.
+            ("b.xhtml", "<body><p>Zwei Wörter und noch viel mehr Text im Absatz.</p></body>"),
+        ]);
+        let document = epub(&data).unwrap();
+        assert_eq!(
+            shown(&document),
+            vec![("Erstes Kapitel", 1), ("Zwischentitel", 2)]
+        );
+        assert_eq!(document.chapters.len(), 2);
+    }
+
+    #[test]
     fn reads_docx() {
         let xml = r#"<?xml version="1.0"?><w:document><w:body><w:p><w:r><w:t>Erster</w:t></w:r><w:r><w:t xml:space="preserve"> Absatz &amp; mehr</w:t></w:r></w:p><w:p><w:r><w:t>Zweiter</w:t><w:tab/><w:t>mit Tab</w:t></w:r></w:p><w:p><w:r><w:instrText>FELD</w:instrText></w:r></w:p></w:body></w:document>"#;
         let data = build(&[("[Content_Types].xml", "<x/>"), ("word/document.xml", xml)]);
@@ -1664,7 +1862,7 @@ mod tests {
             plain,
             Extracted {
                 text: "Nur ein Absatz".into(),
-                chapters: Vec::new()
+                ..Default::default()
             }
         );
     }
@@ -1815,7 +2013,7 @@ mod tests {
             pdf_document(pages.clone(), &[]),
             Extracted {
                 text: join_pages(&pages),
-                chapters: Vec::new()
+                ..Default::default()
             }
         );
     }

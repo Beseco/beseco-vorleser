@@ -516,6 +516,25 @@ impl Provider {
     }
 }
 
+/// Schätzt die Restzeit in Minuten (grob gerundet; 0 = weniger als eine Minute) aus der Dauer
+/// der bisher fertigen Schritte. `None`, solange noch kein Schritt fertig ist.
+pub fn remaining_minutes(done: usize, steps: usize, elapsed_secs: f64) -> Option<u64> {
+    if done == 0 || steps <= done || !elapsed_secs.is_finite() {
+        return None;
+    }
+    let left = elapsed_secs / done as f64 * (steps - done) as f64;
+    if left < 60.0 {
+        return Some(0);
+    }
+    let minutes = (left / 60.0).ceil() as u64;
+    // Ab zehn Minuten wäre jede genaue Zahl vorgetäuscht: auf 5 Minuten runden.
+    Some(if minutes >= 10 {
+        (minutes + 2) / 5 * 5
+    } else {
+        minutes
+    })
+}
+
 /// Entfernt Markdown-Reste, die beim Vorlesen stören würden, und „Denk“-Abschnitte mancher Modelle.
 pub fn clean_answer(text: &str) -> String {
     let mut text = text.to_string();
@@ -630,6 +649,20 @@ pub fn unprotect(stored: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estimates_remaining_time() {
+        // Noch nichts fertig oder schon am Ende: keine Schätzung.
+        assert_eq!(remaining_minutes(0, 10, 5.0), None);
+        assert_eq!(remaining_minutes(10, 10, 500.0), None);
+        // 2 von 6 Schritten in 120 s: 4 Schritte à 60 s = 4 Minuten.
+        assert_eq!(remaining_minutes(2, 6, 120.0), Some(4));
+        // Kurze Restzeit.
+        assert_eq!(remaining_minutes(5, 6, 50.0), Some(0));
+        // Lange Restzeit wird auf 5 Minuten gerundet.
+        assert_eq!(remaining_minutes(1, 13, 100.0), Some(20));
+        assert_eq!(remaining_minutes(1, 3, 3000.0), Some(100));
+    }
 
     #[test]
     fn retries_busy_providers() {

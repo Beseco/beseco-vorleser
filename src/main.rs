@@ -35,6 +35,7 @@ mod pdf;
 mod piper;
 mod player;
 mod reading;
+mod richtext;
 mod selection;
 mod settings;
 mod snip;
@@ -288,6 +289,8 @@ struct LoadedFile {
     key: Option<String>,
     text: String,
     chapters: Vec<documents::Chapter>,
+    /// Überschriften für die Darstellung im Textblatt.
+    headings: Vec<documents::Heading>,
 }
 
 /// Die Datei, deren Text gerade im Fenster steht.
@@ -373,6 +376,38 @@ static AI_RETRY_SHOWN: AtomicBool = AtomicBool::new(false);
 static AI_PARTIAL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// Liefert zum Streaming der KI: merkt sich den Text, meldet ihn höchstens alle 120 ms ans
 /// Fenster und sagt, ob weitergeschrieben werden soll.
+/// Zeitpunkt, zu dem die laufende Zusammenfassung begann (für die Restzeit).
+static AI_STARTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Statusanzeige für das Ergebnisfeld bei langen Texten: Teil x von y, Balken, Restzeit.
+/// `None` bei kurzen Texten (ein Schritt).
+fn ai_progress_text(step: usize, steps: usize) -> Option<String> {
+    if steps <= 1 || step == 0 {
+        return None;
+    }
+    let headline = if step >= steps {
+        t("app.ai_final").to_string()
+    } else {
+        t("app.ai_reading")
+            .replacen("{}", &step.to_string(), 1)
+            .replacen("{}", &(steps - 1).to_string(), 1)
+    };
+    const CELLS: usize = 24;
+    let done = ((step - 1) * CELLS / steps).min(CELLS);
+    let bar = format!("{}{}", "■".repeat(done), "□".repeat(CELLS - done));
+    let elapsed = AI_STARTED
+        .lock()
+        .unwrap()
+        .map_or(0.0, |s| s.elapsed().as_secs_f64());
+    let eta = match ai::remaining_minutes(step - 1, steps, elapsed) {
+        None => t("app.ai_eta_unknown").to_string(),
+        Some(0) => t("app.ai_eta_soon").to_string(),
+        Some(1) => t("app.ai_eta_one").to_string(),
+        Some(m) => t("app.ai_eta_minutes").replacen("{}", &m.to_string(), 1),
+    };
+    Some(format!("{headline}\n\n{bar}\n\n{eta}"))
+}
+
 fn ai_streamer(hwnd: isize, show: bool) -> impl FnMut(&str) -> bool {
     let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
     move |text: &str| {
@@ -1147,7 +1182,8 @@ impl App {
         } else {
             "assist.result"
         });
-        window::set_result_live("");
+        *AI_STARTED.lock().unwrap() = Some(std::time::Instant::now());
+        window::set_result_live(t("app.ai_single"));
         std::thread::spawn(move || {
             let post = |msg: u32, wparam: usize, lparam: isize| unsafe {
                 let _ = PostMessageW(
@@ -2543,6 +2579,17 @@ fn chapter_step(starts: &[u32], pos: u32, forward: bool) -> Option<u32> {
     }
 }
 
+/// Überschriften einer gelesenen Datei als Bereiche im Textfeld (UTF-16 mit CR LF).
+fn doc_headings(text: &str, headings: &[documents::Heading]) -> Vec<richtext::Heading> {
+    let ats: Vec<usize> = headings.iter().flat_map(|h| [h.at, h.end]).collect();
+    let positions = documents::utf16_crlf_positions(text, &ats);
+    headings
+        .iter()
+        .zip(positions.chunks(2))
+        .map(|(h, pos)| (pos[0], pos[1], h.level))
+        .collect()
+}
+
 /// Kapitel einer gelesenen Datei als Stellen im Textfeld (`content`: dessen Inhalt). `text` ist
 /// der Text, auf den sich die Positionen der Kapitel beziehen.
 fn doc_chapters(text: &str, chapters: Vec<documents::Chapter>, content: &[u16]) -> Vec<DocChapter> {
@@ -2905,7 +2952,9 @@ fn load_file(path: String) {
             post(WM_FILE_PROGRESS, page as usize, pages as isize);
             true
         };
-        let result = match edges_ai {
+        // Ein Fehler beim Einlesen (z. B. eine ungewöhnlich gebaute Datei) darf Hedgie nicht
+        // beenden: Er wird zur Meldung „Datei lässt sich nicht lesen“.
+        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match edges_ai {
             // PDF mit KI-Prüfung: erst die schnelle Erkennung, dann fragt die KI nach dem Rest.
             Some(provider) => documents::pdf_pages(&path, progress).map(|(mut pages, outline)| {
                 if documents::SKIP_PAGE_EDGES.load(Ordering::Relaxed) {
@@ -2919,20 +2968,23 @@ fn load_file(path: String) {
                 documents::pdf_document(pages, &outline)
             }),
             None => documents::extract(&path, progress),
-        }
-        .and_then(|doc| {
-            if doc.text.trim().is_empty() {
-                Err(t("err.no_text_in_file").to_string())
-            } else {
-                Ok(doc)
-            }
-        })
-        .map(|doc| LoadedFile {
-            key: reading::file_key(&path),
-            path: path.clone(),
-            text: doc.text,
-            chapters: doc.chapters,
-        });
+        }));
+        let result = read
+            .unwrap_or_else(|_| Err(t("app.file_unreadable").to_string()))
+            .and_then(|doc| {
+                if doc.text.trim().is_empty() {
+                    Err(t("err.no_text_in_file").to_string())
+                } else {
+                    Ok(doc)
+                }
+            })
+            .map(|doc| LoadedFile {
+                key: reading::file_key(&path),
+                path: path.clone(),
+                text: doc.text,
+                chapters: doc.chapters,
+                headings: doc.headings,
+            });
         *LOADED_FILE.lock().unwrap() = Some(result);
         post(WM_FILE_LOADED, 0, 0);
     });
@@ -2974,7 +3026,7 @@ fn on_file_loaded() {
                 app.leave_doc();
             });
             let text = to_crlf(&file.text);
-            window::set_text(&text);
+            window::set_document(&text, &doc_headings(&file.text, &file.headings));
             window::show();
             let content: Vec<u16> = text.encode_utf16().collect();
             let chapters = doc_chapters(&file.text, file.chapters, &content);
@@ -4051,6 +4103,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             open_ai_setup();
         }
         WM_AI_PROGRESS => {
+            let (step, steps) = (wparam.0, lparam.0 as usize);
+            if AI_BUSY.load(Ordering::Relaxed) && !AI_FOR_PROGRAM.load(Ordering::Relaxed) {
+                if let Some(text) = ai_progress_text(step, steps) {
+                    window::set_result_live(&to_crlf(&text));
+                }
+            }
             let title = t("app.ai_working_part")
                 .replacen("{}", &wparam.0.to_string(), 1)
                 .replacen("{}", &lparam.0.to_string(), 1);
