@@ -1,0 +1,9 @@
+# Auf git.va15.de laufen keine Abläufe: Forgejo liest dieses Verzeichnis statt .github/workflows.
+# Gebaut und geprüft wird auf GitHub (Windows-Rechner dort). Dieser Ablauf startet nie von selbst.
+name: Aus
+on: workflow_dispatch
+jobs:
+  nichts:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Bauen läuft auf GitHub"
