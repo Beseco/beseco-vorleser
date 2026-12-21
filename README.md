@@ -169,8 +169,12 @@ git.va15.de spiegelt jeden Stand von `main` und alle Tags automatisch nach GitHu
   starten. Setup und portable ZIP liegen danach als Artefakt am Lauf.
 - **Öffentliche Version:** Versionsnummer in `Cargo.toml` und Abschnitt in `CHANGELOG.md` anpassen,
   dann den Tag setzen (`git tag v0.8.2 && git push origin v0.8.2` auf git.va15.de). Die Spiegelung
-  trägt den Tag nach GitHub, der Ablauf *Release* baut und legt die öffentliche Veröffentlichung an;
-  danach bieten installierte Hedgies das Update an. Tags erst nach Freigabe setzen und nie für
+  trägt den Tag nach GitHub, der Ablauf *Release* baut und legt dort nur einen **Entwurf** an
+  (Setup und ZIP hängen schon dran). Nutzer sehen davon nichts: Die Update-Prüfung fragt
+  `releases/latest` ab, und das ignoriert Entwürfe und Vorabversionen.
+- **Freigeben mit einem Klick:** auf GitHub unter *Releases* den Entwurf öffnen, Dateien und
+  Beschreibung prüfen und auf *Publish release* klicken. Erst dann bieten installierte Hedgies das
+  Update an. Tags erst nach Freigabe setzen und nie für
   ungetestete Stände.
 
 ## Lizenz und Kontakt

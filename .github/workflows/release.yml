@@ -1,5 +1,5 @@
 # Baut Installer und portable ZIP. Bei einem Versions-Tag (z. B. v0.2.0) entsteht daraus die
-# GitHub-Veröffentlichung; die Beschreibung kommt aus dem passenden Abschnitt in CHANGELOG.md.
+# GitHub-Veröffentlichung (zunächst nur als Entwurf, siehe README); die Beschreibung kommt aus dem passenden Abschnitt in CHANGELOG.md.
 # Von Hand gestartet entstehen die Dateien nur als Artefakt.
 name: Release
 
@@ -57,5 +57,5 @@ jobs:
             gh release upload $tag (Get-ChildItem dist/*).FullName --clobber
             gh release edit $tag --notes-file notes.md
           } else {
-            gh release create $tag (Get-ChildItem dist/*).FullName --title "Hedgie $version" --notes-file notes.md
+            gh release create $tag (Get-ChildItem dist/*).FullName --title "Hedgie $version" --notes-file notes.md --draft
           }
