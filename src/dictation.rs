@@ -194,12 +194,12 @@ impl Server {
     /// Erkennt den Text in 16-kHz-Audio. Läuft über eine direkte Verbindung zu 127.0.0.1,
     /// damit kein Proxy dazwischenkommt.
     pub fn transcribe(&self, samples: &[i16]) -> Result<String, String> {
-        let wav = wav_bytes(samples);
+        let entries = crate::lexicon::entries();
+        if !entries.is_empty() && samples.iter().all(|&sample| sample == 0) {
+            return Ok(String::new());
+        }
         let boundary = "----VorleserDiktat7d3a";
-        let mut body = Vec::new();
-        body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"diktat.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
-        body.extend(&wav);
-        body.extend(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n--{boundary}--\r\n").as_bytes());
+        let body = inference_body(samples, boundary, &spelling_prompt(&entries));
         let mut stream =
             TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).map_err(|e| e.to_string())?;
         stream
@@ -228,7 +228,7 @@ impl Server {
                     .map(str::to_string)
             })
             .ok_or_else(|| t("err.dictation_answer").to_string())?;
-        Ok(clean_transcript(&text))
+        Ok(replace_variants(&clean_transcript(&text), &entries))
     }
 }
 
@@ -722,6 +722,85 @@ fn record(
     }
 }
 
+fn inference_body(samples: &[i16], boundary: &str, prompt: &str) -> Vec<u8> {
+    let wav = wav_bytes(samples);
+
+    let mut body = Vec::new();
+    body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"diktat.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
+    body.extend(&wav);
+    if !prompt.is_empty() {
+        body.extend(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n{prompt}").as_bytes());
+    }
+    body.extend(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+fn spelling_prompt(entries: &[crate::lexicon::Entry]) -> String {
+    let mut prompt = String::new();
+    let mut words = 0;
+    for entry in entries {
+        let name = &entry.schreibweise;
+        let separator = if prompt.is_empty() { "" } else { ", " };
+        let count = name.split_whitespace().count();
+        if words + count > 200
+            || prompt.chars().count() + separator.len() + name.chars().count() > 800
+        {
+            continue;
+        }
+        words += count;
+        prompt.push_str(separator);
+        prompt.push_str(name);
+    }
+    prompt
+}
+
+// Längste Variante zuerst. Ein Ersatz wird nicht ein zweites Mal ausgewertet.
+fn replace_variants(text: &str, entries: &[crate::lexicon::Entry]) -> String {
+    let mut variants = Vec::new();
+    for entry in entries {
+        for variant in &entry.erkannt_als {
+            if !variant.is_empty() {
+                variants.push((
+                    variant.chars().count(),
+                    variant.to_lowercase(),
+                    &entry.schreibweise,
+                ));
+            }
+        }
+    }
+    if variants.is_empty() {
+        return text.into();
+    }
+    variants.sort_by_key(|v| std::cmp::Reverse(v.0));
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut result = String::new();
+    let mut rest = text;
+    let mut inside = false;
+    while let Some(c) = rest.chars().next() {
+        if !inside {
+            if let Some((end, spelling)) =
+                variants.iter().find_map(|(length, variant, spelling)| {
+                    let end = rest
+                        .char_indices()
+                        .nth(*length)
+                        .map_or(rest.len(), |(i, _)| i);
+                    (!rest[end..].starts_with(word) && rest[..end].to_lowercase() == *variant)
+                        .then_some((end, spelling))
+                })
+            {
+                result.push_str(spelling);
+                inside = rest[..end].ends_with(word);
+                rest = &rest[end..];
+                continue;
+            }
+        }
+        result.push(c);
+        inside = word(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -773,6 +852,34 @@ mod tests {
         assert!(last.len() as f64 / RATE as f64 > 0.8);
         // Kurzes Knacken ist kein Abschnitt.
         assert!(splitter.push(&tone(100, 6000.0)).is_empty() && splitter.finish().is_none());
+    }
+
+    #[test]
+    fn dictionary_variants() {
+        let entries =
+            [crate::lexicon::Entry::new("Beubl", "", "Beutel; Bübel; Bei Bel; Bei").unwrap()];
+        assert_eq!(
+            replace_variants("Herr Beutel kommt", &entries),
+            "Herr Beubl kommt"
+        );
+        assert_eq!(
+            replace_variants("Beutelsbach, Geldbeutel: BÜBEL! „bei Bel“.", &entries),
+            "Beutelsbach, Geldbeutel: Beubl! „Beubl“."
+        );
+        assert_eq!(replace_variants("Beutel", &[]), "Beutel");
+    }
+
+    #[test]
+    fn dictionary_form() {
+        let entry = |name| crate::lexicon::Entry::new(name, "", "").unwrap();
+        let prompt = spelling_prompt(&[entry("Beubl"), entry("Müller"), entry(&"a".repeat(800))]);
+        let body = inference_body(&[1], "abc", &prompt);
+        assert!(String::from_utf8_lossy(&body)
+            .contains("name=\"prompt\"\r\n\r\nBeubl, Müller\r\n--abc"));
+        assert!(
+            !String::from_utf8_lossy(&inference_body(&[1], "abc", &spelling_prompt(&[])))
+                .contains("prompt")
+        );
     }
 
     #[test]
