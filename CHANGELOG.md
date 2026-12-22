@@ -4,6 +4,7 @@ Alle nennenswerten Änderungen an Hedgie (bis 0.5 „Vorleser“). Die Versionsn
 
 ## Unveröffentlicht
 
+- Behoben: Beim Diktieren gingen Wörter verloren – leise Wortanfänge, kurze Ein-Wort-Sätze wie „Ja.“, eine leise Stimme direkt nach dem Start, das letzte Wort beim Beenden und Teile sehr langer Sätze ohne Pause. Außerdem verschluckt Hedgie keine echten Sätze mehr, nur weil sie „Copyright“ oder „Untertitel“ enthalten
 - Neu: Beim Zusammenfassen langer Texte zeigt das Ergebnisfeld jetzt „Lese Teil x von y“, einen Fortschrittsbalken und die ungefähre Restzeit (ab dem zweiten Teil); kurze Texte zeigen „Wird zusammengefasst …“
 - Neu: Läuft das Vordergrundfenster mit Administratorrechten, zeigt Hedgie jetzt einen Hinweis, statt still nichts zu tun (Windows blockiert dort Markierung und Diktat)
 - **Hörbuch-Modus:** Beim erneuten Öffnen einer Datei geht es an der zuletzt gelesenen Stelle weiter (für die letzten 50 Dateien, gespeichert in `%APPDATA%\Vorleser\lesestand.json`; abschaltbar zusammen mit „Text und Lesestand merken“)
