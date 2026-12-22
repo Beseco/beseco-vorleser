@@ -161,6 +161,8 @@ const CMD_ABOUT: u32 = 8;
 const CMD_SETTINGS: u32 = 9;
 const CMD_UPDATE: u32 = 10;
 const CMD_AI_VOICES: u32 = 11;
+const CMD_RECENT: u32 = 5100;
+const CMD_RECENT_CLEAR: u32 = 49;
 const CMD_OPEN_FILE: u32 = 12;
 const CMD_SAVE_WAV: u32 = 13;
 const CMD_CLOSE_WINDOW: u32 = 14;
@@ -296,6 +298,7 @@ struct LoadedFile {
 
 /// Die Datei, deren Text gerade im Fenster steht.
 struct OpenDoc {
+    hidden: bool,
     path: String,
     key: String,
     bookmarks: Vec<reading::Mark>,
@@ -1589,6 +1592,7 @@ impl App {
             return;
         }
         reading::store(reading::Entry {
+            hidden: doc.hidden,
             path: doc.path.clone(),
             key: doc.key.clone(),
             position: reading::Mark {
@@ -1647,10 +1651,12 @@ impl App {
             .map_or(0, |entry| reading::find_mark(content, &entry.position));
         let bookmarks = saved.map(|entry| entry.bookmarks).unwrap_or_default();
         self.doc = Some(OpenDoc {
+            hidden: false,
             path,
             key,
             bookmarks,
         });
+        self.store_doc(content, pos);
         self.refresh_menu_bar();
         pos
     }
@@ -2062,6 +2068,18 @@ impl App {
 
             let file = CreatePopupMenu().unwrap_or_default();
             item(file, base + CMD_OPEN_FILE, t("menu.open"), true, false);
+            let paths = if self.cfg.remember_text {
+                reading::recent()
+            } else {
+                Vec::new()
+            };
+            let recent = recent_menu(base, &paths);
+            let _ = AppendMenuW(
+                file,
+                MF_POPUP,
+                recent.0 as usize,
+                &HSTRING::from(t("recent.menu")),
+            );
             let saving = PENDING_WAV.with(|cell| cell.borrow().is_some());
             item(
                 file,
@@ -2620,6 +2638,33 @@ unsafe fn append_history_menu(menu: HMENU, base: u32) {
     );
 }
 
+unsafe fn recent_menu(base: u32, paths: &[String]) -> HMENU {
+    let recent = CreatePopupMenu().unwrap_or_default();
+    if paths.is_empty() {
+        item(recent, 0, t("recent.empty"), false, false);
+    } else {
+        for (i, path) in paths.iter().enumerate() {
+            let file_path = std::path::Path::new(path);
+            let name = file_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(path);
+            let folder = file_path.parent().and_then(|p| p.to_str()).unwrap_or("");
+            let label = format!("{name}    {folder}").replace('&', "&&");
+            item(recent, base + CMD_RECENT + i as u32, &label, true, false);
+        }
+        let _ = AppendMenuW(recent, MF_SEPARATOR, 0, PCWSTR::null());
+        item(
+            recent,
+            base + CMD_RECENT_CLEAR,
+            t("recent.clear"),
+            true,
+            false,
+        );
+    }
+    recent
+}
+
 unsafe fn item(menu: HMENU, id: u32, text: &str, enabled: bool, checked: bool) {
     let mut flags = MF_STRING;
     if !enabled {
@@ -2718,6 +2763,19 @@ fn show_menu(hwnd: HWND, selection: Option<Option<String>>) {
     }
 }
 
+fn forget_recent(path: Option<&str>) {
+    with_app(|app| {
+        reading::forget_recent(path);
+        // Späteres Speichern der offenen Datei darf den Eintrag nicht wieder einblenden.
+        if let Some(doc) = &mut app.doc {
+            if path.is_none_or(|p| p == doc.path) {
+                doc.hidden = true;
+            }
+        }
+        app.refresh_menu_bar();
+    });
+}
+
 /// Führt einen Befehl aus Tray-Menü, Menüleiste oder Tastenkürzel aus. Befehle, die eigene
 /// Fenster oder Dialoge öffnen, laufen außerhalb von `with_app`.
 fn run(cmd: u32, selection: Option<String>) {
@@ -2732,6 +2790,26 @@ fn run(cmd: u32, selection: Option<String>) {
         CMD_ABOUT => show_about(),
         CMD_AI_VOICES => open_ai_voices(),
         CMD_SETTINGS => open_settings(settings::Page::Reading),
+        CMD_RECENT_CLEAR => forget_recent(None),
+        _ if (CMD_RECENT..CMD_RECENT + reading::RECENT_LIMIT as u32).contains(&cmd) => {
+            if with_app(|app| app.cfg.remember_text) != Some(true) {
+                return;
+            }
+            if let Some(path) = reading::recent()
+                .into_iter()
+                .nth((cmd - CMD_RECENT) as usize)
+            {
+                if matches!(std::path::Path::new(&path).try_exists(), Ok(false)) {
+                    forget_recent(Some(&path));
+                    let message = HSTRING::from(t("recent.missing").replace("{}", &path));
+                    unsafe {
+                        MessageBoxW(window::visible(), &message, APP_NAME, MB_ICONWARNING);
+                    }
+                } else {
+                    load_file(path);
+                }
+            }
+        }
         CMD_OPEN_FILE => open_file(),
         CMD_SAVE_WAV => {
             if PENDING_WAV.with(|cell| cell.borrow().is_none()) {
@@ -4327,6 +4405,26 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_menu_disables_placeholder_and_routes_commands() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DestroyMenu, GetMenuItemCount, GetMenuItemID, GetMenuState, MF_BYPOSITION,
+        };
+        let base = window::MENU_BASE;
+        unsafe {
+            let empty = recent_menu(base, &[]);
+            assert_eq!(GetMenuItemCount(Some(empty)), 1);
+            assert_ne!(GetMenuState(empty, 0, MF_BYPOSITION) & MF_GRAYED.0, 0);
+            DestroyMenu(empty).unwrap();
+            let menu = recent_menu(base, &["A&B.txt".into(), "B.txt".into()]);
+            assert_eq!(GetMenuItemCount(Some(menu)), 4);
+            assert_eq!(GetMenuItemID(menu, 0), base + CMD_RECENT);
+            assert_eq!(GetMenuItemID(menu, 1), base + CMD_RECENT + 1);
+            assert_eq!(GetMenuItemID(menu, 3), base + CMD_RECENT_CLEAR);
+            DestroyMenu(menu).unwrap();
+        }
+    }
 
     #[test]
     fn shortens_voice_names() {

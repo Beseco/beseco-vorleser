@@ -50,6 +50,7 @@ Ein eigener Eintrag im normalen Rechtsklick-Menü fremder Programme ist unter Wi
 - **Stimmen:** alle installierten Windows-Stimmen, nach Sprache gruppiert; englischer Text wird automatisch mit einer englischen Stimme gelesen, deutscher mit einer deutschen (abschaltbar)
 - **Textbereinigung:** fügt umbrochene PDF-Zeilen zusammen, hebt Silbentrennung auf, kürzt Links
 - **Audio-Export:** Text als MP3- oder WAV-Datei speichern; Bücher und lange Dokumente auch kapitelweise (Datei → Kapitel einzeln als MP3 speichern), je Kapitel eine Datei „Name - 01 - Kapiteltitel.mp3“ mit Titel, Album und Nummer als ID3-Tag
+- **Datei → Zuletzt geöffnet** zeigt die letzten zehn Dateien, wenn „Text merken“ eingeschaltet ist. Ein Klick öffnet die Datei an der gemerkten Stelle. „Liste leeren“ behält Lesestellen und Lesezeichen bei.
 - **Hörbuch-Modus:** Hedgie erkennt Kapitel – in EPUBs aus dem Inhaltsverzeichnis, in Word und OpenDocument an den Überschriften (Ebene 1–3), in HTML an h1–h3, in PDFs an den Lesezeichen. Sie stehen im Menü „Gehe zu“; Alt+Bild ab / Alt+Bild auf springt zum nächsten bzw. vorigen Kapitel. Mit Strg+D setzt du Lesezeichen, die im selben Menü stehen. Beim erneuten Öffnen einer Datei geht es dort weiter, wo du aufgehört hast
 - **Autostart:** auf Wunsch mit Windows starten
 - **Hell oder dunkel:** folgt Windows oder fest auf „Hell“ bzw. „Dunkel“ (Extras → Einstellungen → Allgemein → Design)
