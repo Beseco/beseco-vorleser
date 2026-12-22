@@ -57,6 +57,10 @@ Windows does not let a program add an entry to the regular right-click menu of o
 - **Navigation and resume:** Alt+← / Alt+→ jumps by sentence, F5 reads from the cursor, and after stopping or restarting it continues where you left off
 - **Menu bar and shortcuts:** F5 read aloud, F6 pause, F7 stop, Ctrl+O open a text file (or drop it onto the window), Ctrl+S save as WAV
 
+## Dictionary
+
+In **Settings → Dictionary**, enter the correct spelling, such as “Beubl”. Optionally add the pronunciation and common dictation errors such as “Beutel; Bäubl”. Choose **Add** or select an entry to update or delete it. Changes are saved locally immediately. Reading and dictation support will follow.
+
 ## Voices
 
 Hedgie uses the voices installed in Windows. More can be added in Windows Settings under "Time & language → Speech → Add voices".

@@ -52,6 +52,11 @@ const ID_HISTORY_CLEAR: u32 = 15;
 const ID_AI_SETUP: u32 = 16;
 const ID_KIND: u32 = 17;
 const ID_MODELS: u32 = 18;
+const ID_WORDS: u32 = 20;
+const ID_ADD_WORD: u32 = 21;
+const ID_EDIT_WORD: u32 = 22;
+const ID_DELETE_WORD: u32 = 23;
+const LB_RESETCONTENT: u32 = 0x0184;
 const ID_TEST: u32 = 19;
 
 // Nachrichten von Tastenkombinations-Feld, Schieberegler, Liste und Feldern.
@@ -126,15 +131,17 @@ pub enum Page {
     Ai,
     Shortcuts,
     General,
+    Dictionary,
 }
 
 impl Page {
-    const ALL: [Page; 5] = [
+    const ALL: [Page; 6] = [
         Page::Reading,
         Page::Dictation,
         Page::Ai,
         Page::Shortcuts,
         Page::General,
+        Page::Dictionary,
     ];
 
     fn label(self) -> &'static str {
@@ -144,6 +151,7 @@ impl Page {
             Page::Ai => t("prefs.nav_ai"),
             Page::Shortcuts => t("prefs.nav_shortcuts"),
             Page::General => t("prefs.nav_general"),
+            Page::Dictionary => t("dictionary.nav"),
         }
     }
 
@@ -154,6 +162,7 @@ impl Page {
             Page::Ai => t("prefs.sub_ai"),
             Page::Shortcuts => t("prefs.sub_shortcuts"),
             Page::General => t("prefs.sub_general"),
+            Page::Dictionary => t("dictionary.sub"),
         }
     }
 
@@ -164,7 +173,8 @@ impl Page {
             Page::Dictation => '\u{E720}', // Mikrofon
             Page::Ai => '\u{E945}',        // Blitz
             Page::Shortcuts => '\u{E765}', // Tastatur
-            Page::General => '\u{E713}',   // Zahnrad
+            Page::Dictionary => '\u{E82D}',
+            Page::General => '\u{E713}', // Zahnrad
         }
     }
 
@@ -277,6 +287,7 @@ pub struct Callbacks {
 
 #[derive(Clone, Copy)]
 struct Controls {
+    dictionary: Dictionary,
     window: HWND,
     nav: HWND,
     // Vorlesen
@@ -804,6 +815,35 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         b.label(t("prefs.proxy"));
         let proxy = b.edit(&values.proxy, t("settings.proxy_example"), false);
 
+        b.page(Page::Dictionary);
+        b.note(t("dictionary.help"), CX, CW, 4);
+        b.next(90);
+        let list = b.create(
+            w!("LISTBOX"),
+            "",
+            WS_TABSTOP.0 | WS_VSCROLL.0 | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+            WS_EX_CLIENTEDGE,
+            ID_WORDS,
+            (CX, b.y, CW, 165),
+        );
+        b.next(182);
+        let fields = ["dictionary.word", "dictionary.sound", "dictionary.variants"].map(|key| {
+            b.label(t(key));
+            let field = b.edit("", "", false);
+            b.next(40);
+            field
+        });
+        b.button(t("dictionary.add"), ID_ADD_WORD, CX, BW);
+        let edit = b.button(t("dictionary.edit"), ID_EDIT_WORD, CX + (CW - BW) / 2, BW);
+        let delete = b.button(t("dictionary.delete"), ID_DELETE_WORD, BX, BW);
+        let dictionary = Dictionary {
+            list,
+            fields,
+            edit,
+            delete,
+        };
+        dictionary.refresh();
+
         // Leiste unten: auf allen Seiten.
         let footer_y = HEIGHT - FOOTER + 16;
         let save = CreateWindowExW(
@@ -870,6 +910,7 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         });
 
         let c = Controls {
+            dictionary,
             window,
             nav,
             voice,
@@ -1183,6 +1224,89 @@ unsafe fn fill(c: &Controls, values: &Values, voices: &Voices) {
     check(c.pill, values.close_to_pill);
     check(c.remember, values.remember_text);
     check(c.update, values.update_check);
+}
+
+#[derive(Clone, Copy)]
+struct Dictionary {
+    list: HWND,
+    fields: [HWND; 3],
+    edit: HWND,
+    delete: HWND,
+}
+
+impl Dictionary {
+    unsafe fn refresh(self) {
+        SendMessageW(self.list, LB_RESETCONTENT, None, None);
+        for word in crate::lexicon::spellings() {
+            let label = HSTRING::from(word);
+            SendMessageW(
+                self.list,
+                LB_ADDSTRING,
+                None,
+                Some(LPARAM(label.as_ptr() as isize)),
+            );
+        }
+        self.select();
+    }
+
+    unsafe fn selected(self) -> usize {
+        SendMessageW(self.list, LB_GETCURSEL, None, None).0 as usize
+    }
+
+    unsafe fn select(self) {
+        let words = crate::lexicon::entries();
+        let entry = words.get(self.selected());
+        let _ = EnableWindow(self.edit, entry.is_some());
+        let _ = EnableWindow(self.delete, entry.is_some());
+        if let Some(e) = entry {
+            set_text(self.fields[0], &e.schreibweise);
+            set_text(self.fields[1], &e.aussprache);
+            set_text(self.fields[2], &e.erkannt_als.join("; "));
+        } else {
+            for field in self.fields {
+                set_text(field, "");
+            }
+        }
+    }
+
+    unsafe fn change(self, window: HWND, id: u32) {
+        let mut words = crate::lexicon::entries();
+        let index = self.selected();
+        if id != ID_ADD_WORD && index >= words.len() {
+            return;
+        }
+        if id == ID_DELETE_WORD {
+            words.remove(index);
+        } else {
+            let [word, sound, variants] = self.fields.map(text);
+            let Some(entry) = crate::lexicon::Entry::new(&word, &sound, &variants) else {
+                MessageBoxW(
+                    Some(window),
+                    &HSTRING::from(t("dictionary.required")),
+                    w!("Hedgie"),
+                    MB_ICONWARNING,
+                );
+                let _ = SetFocus(Some(self.fields[0]));
+                return;
+            };
+            if id == ID_ADD_WORD {
+                words.push(entry);
+            } else {
+                words[index] = entry;
+            }
+        }
+        if crate::lexicon::save(words).is_err() {
+            MessageBoxW(
+                Some(window),
+                &HSTRING::from(t("dictionary.error")),
+                w!("Hedgie"),
+                MB_ICONWARNING,
+            );
+            return;
+        }
+        self.refresh();
+        let _ = SetFocus(Some(self.fields[0]));
+    }
 }
 
 fn text(control: HWND) -> String {
@@ -1599,6 +1723,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let callbacks = CALLBACKS.with(|cell| cell.get());
                 let Some(c) = controls else { return LRESULT(0) };
                 match (id, code) {
+                    (ID_WORDS, LBN_SELCHANGE) => c.dictionary.select(),
+                    (ID_ADD_WORD | ID_EDIT_WORD | ID_DELETE_WORD, 0) => {
+                        c.dictionary.change(hwnd, id)
+                    }
                     (ID_SAVE, 0) => save(&c),
                     (ID_CANCEL, 0) => cancel(hwnd),
                     (ID_NAV, LBN_SELCHANGE) => {
@@ -1697,4 +1825,65 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
     }
     LRESULT(0)
+}
+
+#[test]
+#[ignore = "Öffnet ein Windows-Fenster und setzt den Prozess auf schreibgeschützt. Einzeln ausführen."]
+fn dictionary_window() {
+    crate::config::set_read_only();
+    crate::i18n::init("de");
+    let values = crate::settings_values(
+        &crate::config::Config::default(),
+        Provider {
+            kind: Kind::None,
+            url: String::new(),
+            key: String::new(),
+            model: String::new(),
+        },
+        false,
+    );
+    let voices = Voices {
+        items: vec![],
+        selected: None,
+        rates: vec![],
+        rate: 0,
+    };
+    let callbacks = Callbacks {
+        on_voice: |_, _| {},
+        on_sample: || {},
+        on_ai_voices: || {},
+        on_dict_setup: || {},
+        on_ai_setup: || {},
+        on_save: |_| {},
+    };
+    open(None, Page::Dictionary, values, voices, callbacks);
+    let c = CONTROLS.with(|cell| cell.get()).unwrap();
+    let d = c.dictionary;
+    let command = |id: u32, code: u32| unsafe {
+        SendMessageW(
+            c.window,
+            WM_COMMAND,
+            Some(WPARAM((id | (code << 16)) as usize)),
+            None,
+        );
+    };
+    let select = || unsafe {
+        SendMessageW(d.list, LB_SETCURSEL, Some(WPARAM(0)), None);
+        command(ID_WORDS, LBN_SELCHANGE);
+    };
+    assert_eq!(current_page(&c), Page::Dictionary.index());
+    set_text(d.fields[0], "Beubl");
+    set_text(d.fields[1], "Boi bl");
+    set_text(d.fields[2], "Beutel; Bäubl");
+    command(ID_ADD_WORD, 0);
+    assert_eq!(crate::lexicon::spellings(), ["Beubl"]);
+    select();
+    assert_eq!(d.fields.map(text), ["Beubl", "Boi bl", "Beutel; Bäubl"]);
+    set_text(d.fields[0], "Andere Schreibweise");
+    command(ID_EDIT_WORD, 0);
+    assert_eq!(crate::lexicon::spellings(), ["Andere Schreibweise"]);
+    select();
+    command(ID_DELETE_WORD, 0);
+    assert!(crate::lexicon::entries().is_empty());
+    command(ID_CANCEL, 0);
 }

@@ -25,6 +25,7 @@ mod http;
 mod i18n;
 mod json;
 mod langdetect;
+mod lexicon;
 mod minipill;
 mod mouse;
 mod mp3;
@@ -583,33 +584,7 @@ impl App {
     }
 
     fn settings(&self) -> settings::Values {
-        settings::Values {
-            volume: self.cfg.volume,
-            auto_language: self.cfg.auto_language,
-            clean_text: self.cfg.clean_text,
-            skip_page_edges: self.cfg.skip_page_edges,
-            page_edges_ai: self.cfg.page_edges_ai,
-            microphone: self.cfg.microphone.clone(),
-            dict_clean_fillers: self.cfg.dict_clean_fillers,
-            dict_auto_correct: self.cfg.dict_auto_correct,
-            correction_mode: self.cfg.correction_mode.clone(),
-            correction_custom: self.cfg.correction_custom.clone(),
-            assistant: self.cfg.assistant,
-            provider: self.provider(),
-            hotkey_read: self.cfg.hotkey_read.clone(),
-            hotkey_pause: self.cfg.hotkey_pause.clone(),
-            hotkey_menu: self.cfg.hotkey_menu.clone(),
-            hotkey_ocr: self.cfg.hotkey_ocr.clone(),
-            hotkey_dictate: self.cfg.hotkey_dictate.clone(),
-            mouse_menu: self.cfg.mouse_menu.clone(),
-            language: self.cfg.language.clone(),
-            theme: self.cfg.theme.clone(),
-            autostart: autostart_enabled(),
-            close_to_pill: self.cfg.close_to_pill,
-            remember_text: self.cfg.remember_text,
-            update_check: self.cfg.update_check,
-            proxy: self.cfg.proxy.clone(),
-        }
+        settings_values(&self.cfg, self.provider(), autostart_enabled())
     }
 
     /// Übernimmt das Einstellungsfenster. `true`, wenn der Officeassistent gerade eingeschaltet
@@ -3525,6 +3500,36 @@ fn correction_label(mode: ai::Correction) -> &'static str {
     }
 }
 
+fn settings_values(cfg: &Config, provider: ai::Provider, autostart: bool) -> settings::Values {
+    settings::Values {
+        volume: cfg.volume,
+        auto_language: cfg.auto_language,
+        clean_text: cfg.clean_text,
+        skip_page_edges: cfg.skip_page_edges,
+        page_edges_ai: cfg.page_edges_ai,
+        microphone: cfg.microphone.clone(),
+        dict_clean_fillers: cfg.dict_clean_fillers,
+        dict_auto_correct: cfg.dict_auto_correct,
+        correction_mode: cfg.correction_mode.clone(),
+        correction_custom: cfg.correction_custom.clone(),
+        assistant: cfg.assistant,
+        provider,
+        hotkey_read: cfg.hotkey_read.clone(),
+        hotkey_pause: cfg.hotkey_pause.clone(),
+        hotkey_menu: cfg.hotkey_menu.clone(),
+        hotkey_ocr: cfg.hotkey_ocr.clone(),
+        hotkey_dictate: cfg.hotkey_dictate.clone(),
+        mouse_menu: cfg.mouse_menu.clone(),
+        language: cfg.language.clone(),
+        theme: cfg.theme.clone(),
+        autostart,
+        close_to_pill: cfg.close_to_pill,
+        remember_text: cfg.remember_text,
+        update_check: cfg.update_check,
+        proxy: cfg.proxy.clone(),
+    }
+}
+
 fn open_settings(page: settings::Page) {
     let Some((values, items, selected, rate)) = with_app(|app| {
         (
@@ -4230,6 +4235,7 @@ fn main() {
 
         // Die Sprache muss feststehen, bevor das Fenster seine Beschriftungen bekommt.
         // Im Testlauf lässt sich die Sprache über VORLESER_LANG vorgeben (für Screenshots).
+        crate::lexicon::load();
         let saved = Config::load();
         let language = std::env::var("VORLESER_LANG")
             .ok()

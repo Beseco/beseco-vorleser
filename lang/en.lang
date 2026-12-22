@@ -428,3 +428,15 @@ window.read_aloud = Read aloud
 window.speed_button = Speed
 window.voice = Voice:
 window.voice_sub = Voice
+
+dictionary.nav = Dictionary
+dictionary.sub = Add, Update and Delete save changes immediately.
+dictionary.help = Spelling: how the word should appear in the text. Pronunciation: how Hedgie should read it aloud. Recognized as: how dictation currently gets it wrong (separate variants with ;).
+dictionary.word = Spelling
+dictionary.sound = Pronunciation
+dictionary.variants = Recognized as
+dictionary.add = Add
+dictionary.edit = Update
+dictionary.delete = Delete
+dictionary.required = Please enter the spelling.
+dictionary.error = Could not save the dictionary.

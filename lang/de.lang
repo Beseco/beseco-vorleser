@@ -427,3 +427,15 @@ window.read_aloud = Vorlesen
 window.speed_button = Geschwindigkeit
 window.voice = Stimme:
 window.voice_sub = Stimme
+
+dictionary.nav = Wörterbuch
+dictionary.sub = Hinzufügen, Ändern und Löschen speichern sofort.
+dictionary.help = Schreibweise: so soll es im Text stehen. Aussprache: so soll Hedgie es vorlesen. Wird erkannt als: so schreibt das Diktieren es bisher falsch (mehrere mit ; trennen).
+dictionary.word = Schreibweise
+dictionary.sound = Aussprache
+dictionary.variants = Wird erkannt als
+dictionary.add = Hinzufügen
+dictionary.edit = Ändern
+dictionary.delete = Löschen
+dictionary.required = Bitte die Schreibweise eingeben.
+dictionary.error = Das Wörterbuch konnte nicht gespeichert werden.

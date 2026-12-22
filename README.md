@@ -59,6 +59,10 @@ Ein eigener Eintrag im normalen Rechtsklick-Menü fremder Programme ist unter Wi
 
 ![Einstellungsfenster](docs/einstellungen.png)
 
+## Wörterbuch
+
+Unter **Einstellungen → Wörterbuch** gibst du die gewünschte Schreibweise ein, etwa „Beubl“. Optional ergänzt du die Aussprache und bisherige Diktierfehler wie „Beutel; Bäubl“. Wähle **Hinzufügen** oder markiere einen Eintrag zum Ändern oder Löschen. Die Änderungen werden sofort lokal gespeichert. Die Nutzung beim Vorlesen und Diktieren folgt noch.
+
 ## Stimmen
 
 Hedgie verwendet die in Windows installierten Stimmen. Weitere lassen sich in den Windows-Einstellungen unter „Zeit und Sprache → Spracherkennung → Stimmen hinzufügen“ nachladen.
