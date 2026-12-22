@@ -175,7 +175,8 @@ git.va15.de spiegelt jeden Stand von `main` und alle Tags automatisch nach GitHu
 - **Freigeben mit einem Klick:** auf GitHub unter *Releases* den Entwurf öffnen, Dateien und
   Beschreibung prüfen und auf *Publish release* klicken. Erst dann bieten installierte Hedgies das
   Update an. Tags erst nach Freigabe setzen und nie für
-  ungetestete Stände.
+  ungetestete Stände. Ist die Version zu einem Tag schon veröffentlicht, bricht ein erneuter Lauf
+  mit einer Fehlermeldung ab und ändert nichts („neuen Tag verwenden“).
 
 ## Lizenz und Kontakt
 
