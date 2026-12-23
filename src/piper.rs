@@ -341,7 +341,7 @@ impl Session {
         });
         let worker = shared.clone();
         let key = key.to_string();
-        let sentences = split_sentences(text);
+        let sentences = spoken_sentences(text);
         let target = hwnd.0 as isize;
         std::thread::spawn(move || {
             let notify = || unsafe {
@@ -692,9 +692,20 @@ fn play(
     result
 }
 
+/// Zerlegt den Text in Sätze und setzt dabei die Aussprache aus dem Wörterbuch ein. Der Text der
+/// Sätze ist der gesprochene; Start und Länge bleiben Positionen im Originaltext.
+fn spoken_sentences(text: &str) -> Vec<Sentence> {
+    let spoken = crate::lexicon::pronounce(text);
+    let mut sentences = split_sentences(&spoken.text);
+    for s in &mut sentences {
+        (s.start, s.len) = spoken.original_range(s.start, s.len);
+    }
+    sentences
+}
+
 /// Schreibt `text` als WAV-Datei. Läuft synchron, gedacht für einen Hintergrund-Thread.
 pub fn save_wav(key: &str, rate: i32, text: &str, path: &str) -> Result<(), String> {
-    let lines: Vec<String> = split_sentences(text).into_iter().map(|s| s.text).collect();
+    let lines: Vec<String> = spoken_sentences(text).into_iter().map(|s| s.text).collect();
     let mut child = Command::new(engine_exe())
         .arg("--model")
         .arg(model_path(key))

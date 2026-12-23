@@ -62,7 +62,7 @@ Ein eigener Eintrag im normalen Rechtsklick-Menü fremder Programme ist unter Wi
 
 ## Wörterbuch
 
-Unter **Einstellungen → Wörterbuch** gibst du die gewünschte Schreibweise ein, etwa „Beubl“. Optional ergänzt du die Aussprache und bisherige Diktierfehler wie „Beutel; Bäubl“. Wähle **Hinzufügen** oder markiere einen Eintrag zum Ändern oder Löschen. Die Änderungen werden sofort lokal gespeichert. Die Nutzung beim Vorlesen und Diktieren folgt noch.
+Unter **Einstellungen → Wörterbuch** gibst du die gewünschte Schreibweise ein, etwa „Beubl“. Optional ergänzt du die Aussprache und bisherige Diktierfehler wie „Beutel; Bäubl“. Wähle **Hinzufügen** oder markiere einen Eintrag zum Ändern oder Löschen. Die Änderungen werden sofort lokal gespeichert. Beim Vorlesen und beim Speichern als Audio spricht Hedgie statt der Schreibweise die eingetragene Aussprache (nur ganze Wörter, Groß-/Kleinschreibung zählt); die Markierung beim Mitlesen bleibt im Originaltext.
 
 ## Stimmen
 
