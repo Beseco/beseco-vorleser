@@ -1,4 +1,4 @@
-# Auf git.va15.de laufen keine Abläufe: Forgejo liest dieses Verzeichnis statt .github/workflows.
+# Auf git.va15.de laufen keine Abläufe: Gitea liest .gitea/workflows (Forgejo: .forgejo/workflows) statt .github/workflows.
 # Gebaut und geprüft wird auf GitHub (Windows-Rechner dort). Dieser Ablauf startet nie von selbst.
 name: Aus
 on: workflow_dispatch
