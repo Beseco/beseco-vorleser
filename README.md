@@ -161,6 +161,20 @@ powershell -ExecutionPolicy Bypass -File release.ps1
 
 Die Tests der Sprachausgabe sprechen stumm über das Standard-Audiogerät und brauchen mindestens eine installierte Windows-Stimme.
 
+### Prüfung vor dem Commit
+
+Die automatische Prüfung (CI, `.github/workflows/ci.yml`) macht drei Schritte. Lokal prüfst du
+dasselbe mit diesen Befehlen; alle drei müssen ohne Fehler und ohne Warnung durchlaufen:
+
+```powershell
+.\cargo.ps1 fmt --check
+.\cargo.ps1 clippy --all-targets -- -D warnings
+.\cargo.ps1 test -- --skip "tts::" --skip "mp3::" --skip "ocr::"
+```
+
+Die übersprungenen Tests brauchen Windows-Stimmen, Audiogerät bzw. Texterkennung, die der
+GitHub-Rechner nicht hat. `.\cargo.ps1 fmt` richtet die Formatierung selbst her.
+
 Geplante Erweiterungen stehen in [TODO.md](TODO.md), Änderungen je Version in [CHANGELOG.md](CHANGELOG.md).
 
 ## Veröffentlichen
@@ -169,7 +183,9 @@ Gebaut und veröffentlicht wird auf GitHub (dort gibt es Windows-Rechner). Der e
 git.va15.de spiegelt jeden Stand von `main` und alle Tags automatisch nach GitHub
 (Forgejo „Push-Mirror“). Die Abläufe auf git.va15.de sind abgeschaltet.
 
-- **Prüfung (CI):** läuft auf GitHub bei jedem Stand von `main` und bei Pull Requests.
+- **Prüfung (CI):** läuft auf GitHub bei jedem dort ankommenden Push und bei Pull Requests. Da nur `main` und Tags
+  von git.va15.de gespiegelt werden, wird in der Praxis jeder Stand von `main` geprüft, nicht aber
+  der Arbeits-Branch.
 - **Testfassung bauen (nichts wird öffentlich):** auf GitHub unter *Actions → Release → Run workflow*
   starten. Setup und portable ZIP liegen danach als Artefakt am Lauf.
 - **Öffentliche Version:** Versionsnummer in `Cargo.toml` und Abschnitt in `CHANGELOG.md` anpassen,
