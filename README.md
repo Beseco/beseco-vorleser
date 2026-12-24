@@ -186,6 +186,9 @@ git.va15.de spiegelt jeden Stand von `main` und alle Tags automatisch nach GitHu
 - **Prüfung (CI):** läuft auf GitHub bei jedem dort ankommenden Push und bei Pull Requests. Da nur `main` und Tags
   von git.va15.de gespiegelt werden, wird in der Praxis jeder Stand von `main` geprüft, nicht aber
   der Arbeits-Branch.
+- **Testversion nach jedem Meilenstein:** Ist ein Meilenstein abgeschlossen, wird vor dem Test-Todo an den Projektleiter eine
+  Testfassung gebaut und in Klaus unter „Downloads für deine Tests“ bereitgestellt (Setup und ZIP, immer mit denselben Titeln,
+  Version z. B. „0.10-test (0.10.1)“). Das Test-Todo verlinkt die Downloads.
 - **Testfassung bauen (nichts wird öffentlich):** auf GitHub unter *Actions → Release → Run workflow*
   starten. Setup und portable ZIP liegen danach als Artefakt am Lauf.
 - **Öffentliche Version:** Versionsnummer in `Cargo.toml` und Abschnitt in `CHANGELOG.md` anpassen,
