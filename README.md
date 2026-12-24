@@ -50,6 +50,7 @@ Ein eigener Eintrag im normalen Rechtsklick-Menü fremder Programme ist unter Wi
 - **Stimmen:** alle installierten Windows-Stimmen, nach Sprache gruppiert; englischer Text wird automatisch mit einer englischen Stimme gelesen, deutscher mit einer deutschen (abschaltbar)
 - **Textbereinigung:** fügt umbrochene PDF-Zeilen zusammen, hebt Silbentrennung auf, kürzt Links
 - **Audio-Export:** Text als MP3- oder WAV-Datei speichern; Bücher und lange Dokumente auch kapitelweise (Datei → Kapitel einzeln als MP3 speichern), je Kapitel eine Datei „Name - 01 - Kapiteltitel.mp3“ mit Titel, Album und Nummer als ID3-Tag
+- **Datei → Zuletzt geöffnet** zeigt die letzten zehn Dateien, wenn „Text merken“ eingeschaltet ist. Ein Klick öffnet die Datei an der gemerkten Stelle. „Liste leeren“ behält Lesestellen und Lesezeichen bei.
 - **Hörbuch-Modus:** Hedgie erkennt Kapitel – in EPUBs aus dem Inhaltsverzeichnis, in Word und OpenDocument an den Überschriften (Ebene 1–3), in HTML an h1–h3, in PDFs an den Lesezeichen. Sie stehen im Menü „Gehe zu“; Alt+Bild ab / Alt+Bild auf springt zum nächsten bzw. vorigen Kapitel. Mit Strg+D setzt du Lesezeichen, die im selben Menü stehen. Beim erneuten Öffnen einer Datei geht es dort weiter, wo du aufgehört hast
 - **Autostart:** auf Wunsch mit Windows starten
 - **Hell oder dunkel:** folgt Windows oder fest auf „Hell“ bzw. „Dunkel“ (Extras → Einstellungen → Allgemein → Design)
@@ -58,6 +59,10 @@ Ein eigener Eintrag im normalen Rechtsklick-Menü fremder Programme ist unter Wi
 - **Mehrsprachig:** Deutsch und Englisch eingebaut, weitere Sprachen über einfache Sprachdateien ([Anleitung zum Übersetzen](lang/README.md)); die Oberfläche folgt der Sprache von Windows und lässt sich unter Extras → Sprache umstellen
 
 ![Einstellungsfenster](docs/einstellungen.png)
+
+## Wörterbuch
+
+Unter **Einstellungen → Wörterbuch** gibst du die gewünschte Schreibweise ein, etwa „Beubl“. Optional ergänzt du die Aussprache und bisherige Diktierfehler wie „Beutel; Bäubl“. Wähle **Hinzufügen** oder markiere einen Eintrag zum Ändern oder Löschen. Die Änderungen werden sofort lokal gespeichert. Beim Vorlesen und beim Speichern als Audio spricht Hedgie statt der Schreibweise die eingetragene Aussprache (nur ganze Wörter, Groß-/Kleinschreibung zählt); die Markierung beim Mitlesen bleibt im Originaltext.
 
 ## Stimmen
 
@@ -157,6 +162,26 @@ powershell -ExecutionPolicy Bypass -File release.ps1
 Die Tests der Sprachausgabe sprechen stumm über das Standard-Audiogerät und brauchen mindestens eine installierte Windows-Stimme.
 
 Geplante Erweiterungen stehen in [TODO.md](TODO.md), Änderungen je Version in [CHANGELOG.md](CHANGELOG.md).
+
+## Veröffentlichen
+
+Gebaut und veröffentlicht wird auf GitHub (dort gibt es Windows-Rechner). Der eigene Server
+git.va15.de spiegelt jeden Stand von `main` und alle Tags automatisch nach GitHub
+(Forgejo „Push-Mirror“). Die Abläufe auf git.va15.de sind abgeschaltet.
+
+- **Prüfung (CI):** läuft auf GitHub bei jedem Stand von `main` und bei Pull Requests.
+- **Testfassung bauen (nichts wird öffentlich):** auf GitHub unter *Actions → Release → Run workflow*
+  starten. Setup und portable ZIP liegen danach als Artefakt am Lauf.
+- **Öffentliche Version:** Versionsnummer in `Cargo.toml` und Abschnitt in `CHANGELOG.md` anpassen,
+  dann den Tag setzen (`git tag v0.8.2 && git push origin v0.8.2` auf git.va15.de). Die Spiegelung
+  trägt den Tag nach GitHub, der Ablauf *Release* baut und legt dort nur einen **Entwurf** an
+  (Setup und ZIP hängen schon dran). Nutzer sehen davon nichts: Die Update-Prüfung fragt
+  `releases/latest` ab, und das ignoriert Entwürfe und Vorabversionen.
+- **Freigeben mit einem Klick:** auf GitHub unter *Releases* den Entwurf öffnen, Dateien und
+  Beschreibung prüfen und auf *Publish release* klicken. Erst dann bieten installierte Hedgies das
+  Update an. Tags erst nach Freigabe setzen und nie für
+  ungetestete Stände. Ist die Version zu einem Tag schon veröffentlicht, bricht ein erneuter Lauf
+  mit einer Fehlermeldung ab und ändert nichts („neuen Tag verwenden“).
 
 ## Lizenz und Kontakt
 

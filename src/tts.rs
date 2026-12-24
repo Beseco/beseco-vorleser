@@ -66,6 +66,8 @@ pub struct Tts {
     rate: i32,
     volume: u32,
     notify: (isize, u32),
+    /// Gesprochener Text der Windows-Stimme mit Rückrechnung auf den Originaltext.
+    spoken: crate::lexicon::Spoken,
 }
 
 impl Tts {
@@ -82,6 +84,7 @@ impl Tts {
             rate: 0,
             volume: 100,
             notify: (0, 0),
+            spoken: Default::default(),
         };
         tts.reload_voices();
         Ok(tts)
@@ -203,7 +206,9 @@ impl Tts {
         // auf dem fest eingetragenen Gerät der Windows-Spracheinstellungen, das Software wie
         // Oculus auf ihr virtuelles Gerät setzt. Mitlesen läuft dann weiter, Ton gibt es keinen.
         self.use_default_device();
-        let text = HSTRING::from(text);
+        // Aussprache aus dem Wörterbuch: gesprochen wird der ersetzte Text, markiert wird im Original.
+        self.spoken = crate::lexicon::pronounce(text);
+        let text = HSTRING::from(self.spoken.text.as_str());
         let flags = (SPF_ASYNC.0 | SPF_PURGEBEFORESPEAK.0 | SPF_IS_NOT_XML.0) as u32;
         let mut stream = 0;
         unsafe {
@@ -282,7 +287,10 @@ impl Tts {
             if id == SPEI_END_INPUT_STREAM.0 {
                 finished = true;
             } else if id == SPEI_WORD_BOUNDARY.0 {
-                word = Some((event.lParam.0 as u32, event.wParam.0 as u32));
+                word = Some(
+                    self.spoken
+                        .original_range(event.lParam.0 as u32, event.wParam.0 as u32),
+                );
             }
         }
         if !finished {
@@ -360,7 +368,8 @@ pub fn save_wav(voice_id: Option<&str>, rate: i32, text: &str, path: &str) -> Re
             }
         }
         let _ = writer.SetRate(rate.clamp(-10, 10));
-        let spoken = writer.Speak(&HSTRING::from(text), SPF_IS_NOT_XML.0 as u32, None);
+        let text = crate::lexicon::pronounce(text).text;
+        let spoken = writer.Speak(&HSTRING::from(text.as_str()), SPF_IS_NOT_XML.0 as u32, None);
         drop(writer);
         file.Close()?;
         spoken

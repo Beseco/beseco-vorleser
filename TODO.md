@@ -24,7 +24,7 @@ Ziel: Vorleser als kostenloses Tool zum Download anbieten. Reihenfolge innerhalb
 - [x] **Navigation.** Satzweise vor und zurück, an der letzten Stelle weiterlesen (auch nach Neustart).
 - [x] **Textbereinigung.** PDF-Zeilenumbrüche und Silbentrennung zusammenfügen, Links auf den Seitennamen kürzen (abschaltbar).
 - [ ] Fußnotenziffern überspringen (braucht eine sichere Erkennung, sonst gehen echte Zahlen verloren).
-- [ ] **Aussprache-Wörterbuch** für Namen und Abkürzungen.
+- [x] **Aussprache-Wörterbuch** für Namen und Abkürzungen.
 - [x] **Automatische Spracherkennung.** Englischer Text mit englischer Stimme, deutscher mit deutscher.
 - [ ] Sprachwechsel innerhalb eines Textes (absatzweise die Stimme wechseln).
 - [x] **Als Audiodatei speichern** (WAV).

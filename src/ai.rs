@@ -471,11 +471,12 @@ impl Provider {
         custom: &str,
         on_text: impl FnMut(&str) -> bool,
     ) -> Result<String, String> {
-        let system = format!(
+        let mut system = format!(
             "You edit text that was dictated and converted by speech recognition. {} {} Output only the edited text.",
             mode.instruction(custom),
             BASE_RULES
         );
+        system.push_str(&keep_spellings(text, &crate::lexicon::entries()));
         self.chat_stream(&system, text, on_text)
     }
 
@@ -646,6 +647,19 @@ pub fn unprotect(stored: &str) -> String {
     }
 }
 
+fn keep_spellings(text: &str, entries: &[crate::lexicon::Entry]) -> String {
+    let names: Vec<_> = entries
+        .iter()
+        .map(|e| e.schreibweise.as_str())
+        .filter(|name| text.contains(name))
+        .collect();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!(" Preserve these spellings exactly: {}.", names.join(", "))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -752,6 +766,14 @@ mod tests {
         );
         println!("Abbrechen: {cancelled:?} nach {count} Stücken");
         assert!(cancelled.is_err());
+    }
+
+    #[test]
+    fn keeps_only_dictated_spellings() {
+        let entries = [crate::lexicon::Entry::new("Beubl", "", "Beutel").unwrap()];
+        assert!(keep_spellings("Herr Beubl", &entries).contains("Beubl"));
+        assert!(keep_spellings("Hallo", &entries).is_empty());
+        assert!(keep_spellings("Hallo", &[]).is_empty());
     }
 
     #[test]

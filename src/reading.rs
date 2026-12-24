@@ -27,6 +27,7 @@ pub struct Mark {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     pub path: String,
+    pub hidden: bool,
     /// Größe und Prüfsumme, z. B. „52311-9f3c…“.
     pub key: String,
     pub position: Mark,
@@ -141,6 +142,7 @@ fn parse(source: &str) -> Vec<Entry> {
     items
         .iter()
         .map(|item| Entry {
+            hidden: matches!(item.get("hidden"), Some(Value::Bool(true))),
             path: text(item.get("path")),
             key: text(item.get("key")),
             position: parse_mark(item),
@@ -176,7 +178,8 @@ fn serialize(entries: &[Entry]) -> String {
                 .map(|b| format!("{{{}}}", mark_json(b)))
                 .collect();
             format!(
-                "{{\"path\": {}, \"key\": {}, {}, \"bookmarks\": [{}]}}",
+                "{{\"hidden\": {}, \"path\": {}, \"key\": {}, {}, \"bookmarks\": [{}]}}",
+                e.hidden,
                 json::string(&e.path),
                 json::string(&e.key),
                 mark_json(&e.position),
@@ -234,6 +237,37 @@ fn insert(entries: &mut Vec<Entry>, entry: Entry) {
     entries.truncate(LIMIT);
 }
 
+pub const RECENT_LIMIT: usize = 10;
+
+fn paths(entries: &[Entry]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|e| !e.hidden && !e.path.is_empty())
+        .take(RECENT_LIMIT)
+        .map(|e| e.path.clone())
+        .collect()
+}
+
+pub fn recent() -> Vec<String> {
+    with(|entries| paths(entries))
+}
+
+// Nur aus dem Menü entfernen, damit Lesestand und Lesezeichen erhalten bleiben.
+fn hide(entries: &mut [Entry], path: Option<&str>) {
+    for entry in entries {
+        if path.is_none_or(|p| same_path(&entry.path, p)) {
+            entry.hidden = true;
+        }
+    }
+}
+
+pub fn forget_recent(path: Option<&str>) {
+    with(|entries| {
+        hide(entries, path);
+        save(entries);
+    });
+}
+
 /// Vergisst alle Dateien (wenn „merken“ ausgeschaltet wird).
 pub fn clear() {
     with(Vec::clear);
@@ -286,6 +320,7 @@ mod tests {
 
     fn entry(path: &str, key: &str, pos: u32) -> Entry {
         Entry {
+            hidden: false,
             path: path.into(),
             key: key.into(),
             position: Mark {
@@ -294,6 +329,34 @@ mod tests {
             },
             bookmarks: Vec::new(),
         }
+    }
+
+    #[test]
+    fn recent_paths_are_unique_newest_first_and_limited() {
+        let mut entries = Vec::new();
+        for i in 0..12 {
+            insert(&mut entries, entry(&format!("book{i}"), &i.to_string(), i));
+        }
+        insert(&mut entries, entry("BOOK5", "5", 5));
+        assert_eq!(
+            paths(&entries),
+            [
+                "BOOK5", "book11", "book10", "book9", "book8", "book7", "book6", "book4", "book3",
+                "book2"
+            ]
+        );
+    }
+
+    #[test]
+    fn remove_one_or_all_recent_paths_preserves_progress() {
+        let mut entries = vec![entry("A", "1", 42), entry("B", "2", 3)];
+        hide(&mut entries, Some("a"));
+        assert_eq!(paths(&parse(&serialize(&entries))), ["B"]);
+        hide(&mut entries, None);
+        assert!(paths(&entries).is_empty());
+        assert_eq!(lookup(&entries, "A", "1").unwrap().position.pos, 42);
+        insert(&mut entries, entry("A", "1", 42));
+        assert_eq!(paths(&entries), ["A"]);
     }
 
     #[test]
@@ -343,6 +406,7 @@ mod tests {
         let entries = vec![
             Entry {
                 path: "C:\\Daten\\\"Roman\".epub".into(),
+                hidden: true,
                 key: "123-00ff".into(),
                 position: Mark {
                     pos: 42,

@@ -194,12 +194,12 @@ impl Server {
     /// Erkennt den Text in 16-kHz-Audio. Läuft über eine direkte Verbindung zu 127.0.0.1,
     /// damit kein Proxy dazwischenkommt.
     pub fn transcribe(&self, samples: &[i16]) -> Result<String, String> {
-        let wav = wav_bytes(samples);
+        let entries = crate::lexicon::entries();
+        if !entries.is_empty() && samples.iter().all(|&sample| sample == 0) {
+            return Ok(String::new());
+        }
         let boundary = "----VorleserDiktat7d3a";
-        let mut body = Vec::new();
-        body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"diktat.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
-        body.extend(&wav);
-        body.extend(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n--{boundary}--\r\n").as_bytes());
+        let body = inference_body(samples, boundary, &spelling_prompt(&entries));
         let mut stream =
             TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).map_err(|e| e.to_string())?;
         stream
@@ -228,7 +228,7 @@ impl Server {
                     .map(str::to_string)
             })
             .ok_or_else(|| t("err.dictation_answer").to_string())?;
-        Ok(clean_transcript(&text))
+        Ok(replace_variants(&clean_transcript(&text), &entries))
     }
 }
 
@@ -241,19 +241,32 @@ impl Drop for Server {
 
 /// Fügt die Zeilen zusammen und verwirft typische Einbildungen des Modells bei Stille.
 pub fn clean_transcript(text: &str) -> String {
-    const HALLUCINATIONS: [&str; 8] = [
-        "untertitel",
-        "copyright",
+    // Typische Sätze, die die Erkennung bei Stille oder Rauschen erfindet. Nur wenn der ganze
+    // Text damit beginnt; echte Sätze, die diese Wörter enthalten, bleiben stehen.
+    const HALLUCINATIONS: [&str; 11] = [
+        "untertitel im auftrag",
+        "untertitel der amara",
+        "untertitel von",
+        "untertitelung",
         "vielen dank fürs zuschauen",
         "danke fürs zuschauen",
         "thanks for watching",
         "[musik]",
         "(musik)",
+        "*musik*",
         "[blank_audio]",
     ];
     let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = joined.to_lowercase();
-    if HALLUCINATIONS.iter().any(|h| lower.contains(h)) && joined.chars().count() < 80 {
+    let bare = lower.trim_start_matches(|c: char| !c.is_alphanumeric() && !"[(*".contains(c));
+    let invented = HALLUCINATIONS.iter().any(|h| bare.starts_with(h))
+        || ["[blank_audio]", "[musik]", "(musik)"]
+            .iter()
+            .any(|h| lower.contains(h))
+        // „Copyright WDR 2021“, „© 2020 …“
+        || ((bare.starts_with("copyright") || lower.starts_with('©'))
+            && lower.chars().any(|c| c.is_ascii_digit()));
+    if invented && joined.chars().count() < 80 {
         return String::new();
     }
     joined
@@ -396,11 +409,19 @@ pub fn transcribe_recording(
 }
 
 /// Teilt laufendes Audio an Sprechpausen in Abschnitte.
+///
+/// Damit keine Wörter verloren gehen: Vor dem ersten lauten Rahmen kommt ein halbe Sekunde
+/// Vorlauf mit (leise Anlaute), auch kurze Ein-Wort-Abschnitte zählen, und überlange Abschnitte
+/// werden ohne Lücke geteilt (der Rest beginnt den nächsten Abschnitt).
+#[derive(Default)]
 pub struct Splitter {
     frame: Vec<i16>,
     segment: Vec<i16>,
+    /// Pegel und „laut“ je Rahmen des laufenden Abschnitts (für den Schnitt an der leisesten Stelle).
+    levels: Vec<(f64, bool)>,
     preroll: VecDeque<Vec<i16>>,
-    noise: f64,
+    /// Pegel der letzten Rahmen; ihr Minimum ist das Grundrauschen.
+    recent: VecDeque<f64>,
     speaking: bool,
     silent_frames: usize,
     speech_frames: usize,
@@ -410,24 +431,19 @@ pub struct Splitter {
 const FRAME: usize = (RATE / 50) as usize;
 /// So viel Stille beendet einen Abschnitt.
 const PAUSE_FRAMES: usize = 40; // 0,8 s
-/// Längere Abschnitte werden an der nächsten leisen Stelle geteilt.
+/// Ab dieser Länge endet ein Abschnitt schon an einer kurzen Atempause …
 const MAX_FRAMES: usize = 50 * 20; // 20 s
-const PREROLL_FRAMES: usize = 15; // 0,3 s vor dem ersten lauten Rahmen
-const MIN_SPEECH_FRAMES: usize = 15;
-
-impl Default for Splitter {
-    fn default() -> Self {
-        Splitter {
-            frame: Vec::new(),
-            segment: Vec::new(),
-            preroll: VecDeque::new(),
-            noise: 300.0,
-            speaking: false,
-            silent_frames: 0,
-            speech_frames: 0,
-        }
-    }
-}
+const BREATH_FRAMES: usize = 10; // 0,2 s
+/// … und spätestens hier wird an der leisesten Stelle der letzten Sekunde geteilt, damit kein
+/// Abschnitt über das 30-s-Fenster der Erkennung hinausgeht.
+const HARD_MAX_FRAMES: usize = 50 * 27;
+const PREROLL_FRAMES: usize = 25; // 0,5 s vor dem ersten lauten Rahmen
+/// Mindestens so viele laute Rahmen braucht ein Abschnitt (ein kurzes „Ja.“ hat etwa 10).
+const MIN_SPEECH_FRAMES: usize = 7;
+/// Über so viele Rahmen wird das Grundrauschen bestimmt.
+const NOISE_FRAMES: usize = 75; // 1,5 s
+/// Untergrenze der Sprechschwelle (Effektivwert); darunter ist es Rauschen.
+const MIN_THRESHOLD: f64 = 250.0;
 
 impl Splitter {
     /// Nimmt Audio auf; gibt fertige Abschnitte zurück.
@@ -449,11 +465,20 @@ impl Splitter {
         let rms = (frame.iter().map(|&s| (s as f64) * (s as f64)).sum::<f64>()
             / frame.len() as f64)
             .sqrt();
-        // Grundrauschen langsam nachführen, nur in leisen Rahmen.
-        let threshold = (self.noise * 3.0).max(350.0);
+        // Grundrauschen = leisester Rahmen der letzten 1,5 s. Es folgt jeder Pause sofort nach
+        // unten, steigt aber nur, wenn es 1,5 s lang nirgends leiser war (Lüfter). Sprache hat
+        // zwischen den Wörtern immer leisere Stellen und zieht die Schwelle so nicht hoch.
+        // Am Anfang gilt die Untergrenze, damit auch eine leise Stimme gleich erkannt wird.
+        let noise = self.recent.iter().copied().fold(f64::MAX, f64::min);
+        let threshold = if self.recent.is_empty() {
+            MIN_THRESHOLD
+        } else {
+            (noise * 3.0).max(MIN_THRESHOLD)
+        };
         let loud = rms > threshold;
-        if !loud {
-            self.noise = self.noise * 0.98 + rms * 0.02;
+        self.recent.push_back(rms);
+        if self.recent.len() > NOISE_FRAMES {
+            self.recent.pop_front();
         }
         if !self.speaking {
             self.preroll.push_back(frame);
@@ -462,6 +487,10 @@ impl Splitter {
             }
             if loud {
                 self.speaking = true;
+                self.levels = vec![(0.0, false); self.preroll.len()];
+                if let Some(last) = self.levels.last_mut() {
+                    *last = (rms, true);
+                }
                 self.segment = self.preroll.drain(..).flatten().collect();
                 self.silent_frames = 0;
                 self.speech_frames = 1;
@@ -469,16 +498,41 @@ impl Splitter {
             return None;
         }
         self.segment.extend(&frame);
+        self.levels.push((rms, loud));
         if loud {
             self.silent_frames = 0;
             self.speech_frames += 1;
         } else {
             self.silent_frames += 1;
         }
-        let frames = self.segment.len() / FRAME;
-        let pause = self.silent_frames >= PAUSE_FRAMES;
-        let too_long = frames >= MAX_FRAMES && !loud;
-        (pause || too_long).then(|| self.finish()).flatten()
+        let frames = self.levels.len();
+        if self.silent_frames >= PAUSE_FRAMES
+            || (frames >= MAX_FRAMES && self.silent_frames >= BREATH_FRAMES)
+        {
+            return self.finish();
+        }
+        if frames >= HARD_MAX_FRAMES {
+            return self.split_at_quietest();
+        }
+        None
+    }
+
+    /// Teilt einen überlangen Abschnitt an der leisesten Stelle der letzten Sekunde. Was danach
+    /// kommt, beginnt sofort den nächsten Abschnitt, damit kein Sample verloren geht.
+    fn split_at_quietest(&mut self) -> Option<Vec<i16>> {
+        let frames = self.levels.len();
+        let cut = (frames - 50..frames)
+            .min_by(|&a, &b| self.levels[a].0.total_cmp(&self.levels[b].0))
+            .unwrap_or(frames - 1)
+            + 1;
+        let rest_levels = self.levels.split_off(cut);
+        let rest = self.segment.split_off(cut * FRAME);
+        let speech = self.levels.iter().filter(|(_, loud)| *loud).count();
+        let segment = std::mem::replace(&mut self.segment, rest);
+        self.speech_frames = rest_levels.iter().filter(|(_, loud)| *loud).count();
+        self.silent_frames = rest_levels.iter().rev().take_while(|(_, l)| !l).count();
+        self.levels = rest_levels;
+        (speech >= MIN_SPEECH_FRAMES).then_some(segment)
     }
 
     /// Schließt den laufenden Abschnitt ab (auch beim Beenden des Diktats).
@@ -486,6 +540,7 @@ impl Splitter {
         self.speaking = false;
         let segment = std::mem::take(&mut self.segment);
         let speech = std::mem::take(&mut self.speech_frames);
+        self.levels.clear();
         self.silent_frames = 0;
         (speech >= MIN_SPEECH_FRAMES).then_some(segment)
     }
@@ -722,6 +777,95 @@ fn record(
     }
 }
 
+fn inference_body(samples: &[i16], boundary: &str, prompt: &str) -> Vec<u8> {
+    let wav = wav_bytes(&padded(samples));
+
+    let mut body = Vec::new();
+    body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"diktat.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
+    body.extend(&wav);
+    if !prompt.is_empty() {
+        body.extend(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n{prompt}").as_bytes());
+    }
+    body.extend(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+/// Hängt Stille an: whisper.cpp erkennt unter einer Sekunde gar nichts, und ein Wort, das direkt
+/// am Ende abbricht (Diktat mitten im Satz beendet), geht sonst leicht verloren.
+fn padded(samples: &[i16]) -> Vec<i16> {
+    let tail = RATE as usize / 2;
+    let len = (samples.len() + tail).max(RATE as usize * 3 / 2);
+    let mut out = samples.to_vec();
+    out.resize(len, 0);
+    out
+}
+
+fn spelling_prompt(entries: &[crate::lexicon::Entry]) -> String {
+    let mut prompt = String::new();
+    let mut words = 0;
+    for entry in entries {
+        let name = &entry.schreibweise;
+        let separator = if prompt.is_empty() { "" } else { ", " };
+        let count = name.split_whitespace().count();
+        if words + count > 200
+            || prompt.chars().count() + separator.len() + name.chars().count() > 800
+        {
+            continue;
+        }
+        words += count;
+        prompt.push_str(separator);
+        prompt.push_str(name);
+    }
+    prompt
+}
+
+// Längste Variante zuerst. Ein Ersatz wird nicht ein zweites Mal ausgewertet.
+fn replace_variants(text: &str, entries: &[crate::lexicon::Entry]) -> String {
+    let mut variants = Vec::new();
+    for entry in entries {
+        for variant in &entry.erkannt_als {
+            if !variant.is_empty() {
+                variants.push((
+                    variant.chars().count(),
+                    variant.to_lowercase(),
+                    &entry.schreibweise,
+                ));
+            }
+        }
+    }
+    if variants.is_empty() {
+        return text.into();
+    }
+    variants.sort_by_key(|v| std::cmp::Reverse(v.0));
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut result = String::new();
+    let mut rest = text;
+    let mut inside = false;
+    while let Some(c) = rest.chars().next() {
+        if !inside {
+            if let Some((end, spelling)) =
+                variants.iter().find_map(|(length, variant, spelling)| {
+                    let end = rest
+                        .char_indices()
+                        .nth(*length)
+                        .map_or(rest.len(), |(i, _)| i);
+                    (!rest[end..].starts_with(word) && rest[..end].to_lowercase() == *variant)
+                        .then_some((end, spelling))
+                })
+            {
+                result.push_str(spelling);
+                inside = rest[..end].ends_with(word);
+                rest = &rest[end..];
+                continue;
+            }
+        }
+        result.push(c);
+        inside = word(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -768,11 +912,252 @@ mod tests {
         let mut segments = splitter.push(&audio);
         assert_eq!(segments.len(), 1, "nach der Pause genau ein Abschnitt");
         let first = segments.remove(0).len() as f64 / RATE as f64;
-        assert!(first > 1.4 && first < 2.4, "Länge {first}");
+        // Vorlauf (bis 0,5 s) + Sprechen + Pause.
+        assert!(first > 1.9 && first < 2.6, "Länge {first}");
         let last = splitter.finish().expect("zweiter Abschnitt beim Beenden");
         assert!(last.len() as f64 / RATE as f64 > 0.8);
         // Kurzes Knacken ist kein Abschnitt.
         assert!(splitter.push(&tone(100, 6000.0)).is_empty() && splitter.finish().is_none());
+    }
+
+    /// Leises Rauschen wie bei einem Mikrofon im stillen Raum (reproduzierbar).
+    fn noise(ms: usize, amplitude: f64, seed: u64) -> Vec<i16> {
+        let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (0..RATE as usize * ms / 1000)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (((state >> 33) as f64 / (1u64 << 31) as f64) * 2.0 - 1.0) * amplitude
+            })
+            .map(|s| s as i16)
+            .collect()
+    }
+
+    /// „Sprache“: Ton mit Silbenrhythmus (vier Silben je Sekunde, zwischen den Silben kurz
+    /// leiser) über leisem Rauschen, damit jede Stelle im Testaudio eindeutig ist.
+    fn speech(ms: usize, amplitude: f64, seed: u64) -> Vec<i16> {
+        noise(ms, 40.0, seed)
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| {
+                let t = i as f64 / RATE as f64;
+                let syllable = 0.25 + 0.75 * (t * std::f64::consts::PI * 4.0).sin().abs();
+                ((i as f64 * 0.12).sin() * amplitude * syllable) as i16 + n
+            })
+            .collect()
+    }
+
+    /// Schickt Audio in kleinen Stücken (wie vom Mikrofon) durch den Splitter, beendet ihn und
+    /// liefert die Abschnitte mit ihrer Lage im Audio (Anfang, Ende in Samples).
+    fn split(audio: &[i16]) -> Vec<(usize, usize)> {
+        let mut splitter = Splitter::default();
+        let mut segments = Vec::new();
+        for chunk in audio.chunks(1600) {
+            segments.extend(splitter.push(chunk));
+        }
+        segments.extend(splitter.finish());
+        segments
+            .iter()
+            .map(|segment| {
+                let key = &segment[..64.min(segment.len())];
+                let start = audio
+                    .windows(key.len())
+                    .position(|w| w == key)
+                    .expect("Abschnitt stammt aus dem Audio");
+                assert_eq!(&audio[start..start + segment.len()], &segment[..]);
+                (start, start + segment.len())
+            })
+            .collect()
+    }
+
+    fn covered(spans: &[(usize, usize)], from: usize, to: usize) -> bool {
+        (from..to).all(|i| spans.iter().any(|&(a, b)| a <= i && i < b))
+    }
+
+    fn ms(ms: usize) -> usize {
+        RATE as usize * ms / 1000
+    }
+
+    #[test]
+    fn keeps_soft_onset() {
+        // Leiser Anlaut (z. B. „h“ oder „f“), der allein unter der Schwelle bleibt, direkt vor
+        // dem lauten Teil des Wortes.
+        let mut audio = noise(1000, 60.0, 1);
+        audio.extend(speech(450, 300.0, 2));
+        audio.extend(speech(1000, 6000.0, 3));
+        audio.extend(noise(1200, 60.0, 4));
+        let spans = split(&audio);
+        assert_eq!(spans.len(), 1, "{spans:?}");
+        assert!(
+            covered(&spans, ms(1000), ms(2450)),
+            "Anlaut fehlt: {spans:?}"
+        );
+    }
+
+    #[test]
+    fn keeps_short_word() {
+        // „Ja.“ – ein kurzes Wort mit Pause davor und danach.
+        let mut audio = noise(1000, 60.0, 5);
+        audio.extend(speech(220, 6000.0, 6));
+        audio.extend(noise(1200, 60.0, 7));
+        let spans = split(&audio);
+        assert_eq!(spans.len(), 1, "kurzes Wort verworfen");
+        assert!(covered(&spans, ms(1000), ms(1220)));
+    }
+
+    #[test]
+    fn hears_quiet_speaker_right_away() {
+        // Leise Stimme (Headset weit weg), die gleich nach dem Start zu sprechen beginnt.
+        let mut audio = noise(200, 40.0, 8);
+        audio.extend(speech(1500, 900.0, 9));
+        audio.extend(noise(1200, 40.0, 10));
+        let spans = split(&audio);
+        assert_eq!(spans.len(), 1, "leise Stimme nicht erkannt");
+        assert!(covered(&spans, ms(200), ms(1700)), "{spans:?}");
+    }
+
+    #[test]
+    fn hears_soft_word_after_long_speech() {
+        // Nach langem lautem Sprechen darf die Schwelle nicht so hoch steigen, dass ein leises
+        // Wort nach kurzer Pause fehlt.
+        let mut audio = noise(500, 60.0, 11);
+        audio.extend(speech(8000, 8000.0, 12));
+        audio.extend(noise(1000, 60.0, 13));
+        audio.extend(speech(600, 700.0, 14));
+        audio.extend(noise(1200, 60.0, 15));
+        let spans = split(&audio);
+        let soft = ms(9500)..ms(10100);
+        assert!(covered(&spans, soft.start, soft.end), "{spans:?}");
+    }
+
+    #[test]
+    fn loses_nothing_at_boundaries() {
+        // Sätze mit Pausen von 0,5 bis 1 s, ein Satz von 25 s mit kurzen Atempausen und einer
+        // von 32 s ohne jede Pause.
+        let mut audio = noise(800, 60.0, 20);
+        let mut speech_spans = Vec::new();
+        let parts: [(usize, usize); 7] = [
+            (2000, 500),
+            (300, 700),
+            (1500, 1000),
+            (25000, 0),
+            (0, 900),
+            (32000, 1000),
+            (800, 1200),
+        ];
+        for (n, (talk, pause)) in parts.into_iter().enumerate() {
+            if talk == 25000 {
+                // Atempausen von 0,3 s alle 4 s.
+                for k in 0..6 {
+                    let start = audio.len();
+                    audio.extend(speech(4000, 5000.0, 100 + k));
+                    speech_spans.push((start, audio.len()));
+                    audio.extend(noise(300, 60.0, 200 + k));
+                }
+                let start = audio.len();
+                audio.extend(speech(200, 5000.0, 300));
+                speech_spans.push((start, audio.len()));
+            } else if talk > 0 {
+                let start = audio.len();
+                audio.extend(speech(talk, 5000.0, 30 + n as u64));
+                speech_spans.push((start, audio.len()));
+            }
+            audio.extend(noise(pause, 60.0, 50 + n as u64));
+        }
+        let spans = split(&audio);
+        for &(from, to) in &speech_spans {
+            assert!(
+                covered(&spans, from, to),
+                "Sprache {from}..{to} fehlt: {spans:?}"
+            );
+        }
+        for &(a, b) in &spans {
+            assert!(
+                b - a <= ms(28_000),
+                "Abschnitt zu lang für die Erkennung: {} s",
+                (b - a) / RATE as usize
+            );
+        }
+    }
+
+    #[test]
+    fn silence_makes_no_segments() {
+        let mut audio = noise(5000, 150.0, 40);
+        audio.extend(tone(60, 6000.0)); // Knacken
+        audio.extend(noise(2000, 150.0, 41));
+        assert!(split(&audio).is_empty());
+    }
+
+    #[test]
+    fn ignores_steady_fan_noise() {
+        // Ein Lüfter, lauter als die Schwelle: höchstens der Anfang wird kurz als Sprache
+        // genommen, danach gilt er als Grundrauschen.
+        let spans = split(&noise(10_000, 700.0, 42));
+        assert!(spans.len() <= 1, "{spans:?}");
+        assert!(spans.iter().all(|&(a, b)| b - a < ms(3000)), "{spans:?}");
+    }
+
+    #[test]
+    fn delivers_last_segment_on_stop() {
+        // Das Diktat wird mitten im Satz beendet: der Rest kommt trotzdem an.
+        let path = std::env::temp_dir().join("vorleser-diktat-test.wav");
+        let mut audio = noise(300, 60.0, 60);
+        audio.extend(speech(3000, 5000.0, 61));
+        std::fs::write(&path, wav_bytes(&audio)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (segments, received) = mpsc::channel();
+        let (ready, _) = mpsc::channel();
+        let replay = {
+            let stop = stop.clone();
+            let path = path.clone();
+            std::thread::spawn(move || {
+                replay_wav(path, stop, segments, ready, Arc::new(AtomicU32::new(0)))
+            })
+        };
+        std::thread::sleep(Duration::from_millis(2000));
+        stop.store(true, Relaxed);
+        replay.join().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let all: Vec<Vec<i16>> = received.iter().collect();
+        assert_eq!(all.len(), 1);
+        assert!(all[0].len() >= ms(1500), "{}", all[0].len());
+    }
+
+    #[test]
+    fn pads_short_segments_for_whisper() {
+        // whisper.cpp erkennt unter einer Sekunde gar nichts.
+        let body = inference_body(&speech(300, 5000.0, 70), "abc", "");
+        let wav_len = body.len() - 200; // Kopf und Formularteile grob abziehen
+        assert!(wav_len > 2 * ms(1000), "{wav_len}");
+    }
+
+    #[test]
+    fn dictionary_variants() {
+        let entries =
+            [crate::lexicon::Entry::new("Beubl", "", "Beutel; Bübel; Bei Bel; Bei").unwrap()];
+        assert_eq!(
+            replace_variants("Herr Beutel kommt", &entries),
+            "Herr Beubl kommt"
+        );
+        assert_eq!(
+            replace_variants("Beutelsbach, Geldbeutel: BÜBEL! „bei Bel“.", &entries),
+            "Beutelsbach, Geldbeutel: Beubl! „Beubl“."
+        );
+        assert_eq!(replace_variants("Beutel", &[]), "Beutel");
+    }
+
+    #[test]
+    fn dictionary_form() {
+        let entry = |name| crate::lexicon::Entry::new(name, "", "").unwrap();
+        let prompt = spelling_prompt(&[entry("Beubl"), entry("Müller"), entry(&"a".repeat(800))]);
+        let body = inference_body(&[1], "abc", &prompt);
+        assert!(String::from_utf8_lossy(&body)
+            .contains("name=\"prompt\"\r\n\r\nBeubl, Müller\r\n--abc"));
+        assert!(
+            !String::from_utf8_lossy(&inference_body(&[1], "abc", &spelling_prompt(&[])))
+                .contains("prompt")
+        );
     }
 
     #[test]
@@ -785,6 +1170,17 @@ mod tests {
             clean_transcript(" Guten Morgen,\n wie geht es? "),
             "Guten Morgen, wie geht es?"
         );
+        assert_eq!(clean_transcript("Untertitel der Amara.org-Community"), "");
+        assert_eq!(clean_transcript("Copyright WDR 2020"), "");
+        assert_eq!(clean_transcript("Vielen Dank fürs Zuschauen!"), "");
+        // Echte Sätze mit diesen Wörtern bleiben.
+        for text in [
+            "Das Copyright liegt beim Verlag.",
+            "Bitte die Untertitel einschalten.",
+            "Ich sage vielen Dank fürs Zuschauen beim Probelesen.",
+        ] {
+            assert_eq!(clean_transcript(text), text);
+        }
     }
 
     #[test]

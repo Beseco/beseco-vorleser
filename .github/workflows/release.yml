@@ -1,5 +1,5 @@
 # Baut Installer und portable ZIP. Bei einem Versions-Tag (z. B. v0.2.0) entsteht daraus die
-# GitHub-Veröffentlichung; die Beschreibung kommt aus dem passenden Abschnitt in CHANGELOG.md.
+# GitHub-Veröffentlichung (zunächst nur als Entwurf, siehe README); die Beschreibung kommt aus dem passenden Abschnitt in CHANGELOG.md.
 # Von Hand gestartet entstehen die Dateien nur als Artefakt.
 name: Release
 
@@ -16,6 +16,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # GNU-Variante von Rust, passend zu rust-toolchain.toml.
       - name: Rust
@@ -24,7 +26,7 @@ jobs:
           rustup show
 
       - name: Inno Setup
-        run: choco install innosetup --no-progress -y
+        run: choco install innosetup --version 6.4.3 --no-progress -y
 
       # Die Tests von Sprachausgabe, MP3-Export und Texterkennung brauchen Windows-Stimmen, ein
       # Audiogerät, Media Foundation und die Windows-Texterkennung; auf dem Build-Server fehlt das.
@@ -54,8 +56,13 @@ jobs:
           Set-Content notes.md $notes -Encoding utf8
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
+            $istEntwurf = gh release view $tag --json isDraft -q .isDraft
+            if ($istEntwurf -ne 'true') {
+              Write-Error "Version $tag ist schon veröffentlicht – neuen Tag verwenden. Es wurde nichts geändert."
+              exit 1
+            }
             gh release upload $tag (Get-ChildItem dist/*).FullName --clobber
             gh release edit $tag --notes-file notes.md
           } else {
-            gh release create $tag (Get-ChildItem dist/*).FullName --title "Hedgie $version" --notes-file notes.md
+            gh release create $tag (Get-ChildItem dist/*).FullName --title "Hedgie $version" --notes-file notes.md --draft
           }
