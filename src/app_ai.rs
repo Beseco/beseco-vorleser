@@ -278,3 +278,230 @@ pub(super) fn correction_label(mode: ai::Correction) -> &'static str {
         ai::Correction::Custom => t("correction.custom"),
     }
 }
+
+impl App {
+    pub(super) fn provider(&self) -> ai::Provider {
+        ai::Provider {
+            kind: ai::Kind::from_code(&self.cfg.ai_kind),
+            url: self.cfg.ai_url.clone(),
+            key: ai::unprotect(&self.cfg.ai_key),
+            model: self.cfg.ai_model.clone(),
+        }
+    }
+
+    /// Arbeitsbereich, Auswahl der Zusammenfassungsart und Anzeige des Anbieters.
+    pub(super) fn show_assistant(&self) {
+        window::set_assistant(self.cfg.assistant);
+        let labels: Vec<&str> = ai::Summary::ALL.iter().map(|s| summary_label(*s)).collect();
+        let mode = ai::Summary::from_code(&self.cfg.summary_mode);
+        window::set_summary_modes(
+            &labels,
+            ai::Summary::ALL
+                .iter()
+                .position(|s| *s == mode)
+                .unwrap_or(0),
+        );
+        let provider = self.provider();
+        let status = if provider.is_ready() {
+            t("assist.status").replace(
+                "{}",
+                &format!("{} · {}", provider_name(provider.kind), provider.model),
+            )
+        } else {
+            t("assist.not_configured").to_string()
+        };
+        window::set_ai_status(&status);
+        window::set_ai_ready(provider.is_ready());
+        let labels: Vec<&str> = ai::Correction::ALL
+            .iter()
+            .map(|c| correction_label(*c))
+            .collect();
+        let correction = ai::Correction::from_code(&self.cfg.correction_mode);
+        window::set_correction_modes(
+            &labels,
+            ai::Correction::ALL
+                .iter()
+                .position(|c| *c == correction)
+                .unwrap_or(0),
+        );
+        if self.dictation.is_none() {
+            let hint = if dictation::best_installed().is_some() {
+                t("assist.dict_hint")
+            } else {
+                t("assist.dict_not_set_up")
+            };
+            window::set_dictating(false, hint);
+        }
+        let anywhere = if self.cfg.hotkey_dictate.trim().is_empty() {
+            t("help.off").to_string()
+        } else {
+            i18n::hotkey(&self.cfg.hotkey_dictate)
+        };
+        window::set_dict_hint(&t("assist.dict_anywhere").replace("{}", &anywhere));
+    }
+
+    pub(super) fn set_correction_mode(&mut self, mode: ai::Correction) {
+        self.cfg.correction_mode = mode.code().to_string();
+        self.cfg.save();
+        self.show_assistant();
+        self.refresh_menu_bar();
+    }
+
+    /// Überarbeitet den Text links (oder die Markierung) in der eingestellten Stufe; das Ergebnis
+    /// erscheint rechts.
+    pub(super) fn correct(&mut self) -> bool {
+        let provider = self.provider();
+        if !provider.is_ready() {
+            tray::balloon(self.hwnd, APP_NAME_TEXT, t("app.ai_not_ready"));
+            return false;
+        }
+        let Some(text) = window::text() else {
+            tray::balloon(self.hwnd, APP_NAME_TEXT, t("app.text_field_empty"));
+            return true;
+        };
+        if AI_BUSY.swap(true, Ordering::Relaxed) {
+            return true;
+        }
+        AI_CORRECTING.store(true, Ordering::Relaxed);
+        AI_CANCEL.store(false, Ordering::Relaxed);
+        let mode = ai::Correction::from_code(&self.cfg.correction_mode);
+        let custom = self.cfg.correction_custom.clone();
+        let hwnd = self.hwnd.0 as isize;
+        window::set_ai_busy(true);
+        window::set_title(Some(t("app.ai_correcting")));
+        window::set_result_label("assist.corrected");
+        window::set_result_live("");
+        std::thread::spawn(move || {
+            *AI_RESULT.lock().unwrap() =
+                Some(provider.correct(&text, mode, &custom, ai_streamer(hwnd, true)));
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_AI_DONE, WPARAM(0), LPARAM(0));
+            }
+        });
+        true
+    }
+
+    pub(super) fn set_assistant(&mut self, on: bool) -> bool {
+        self.cfg.assistant = on;
+        self.cfg.save();
+        self.show_assistant();
+        self.refresh_menu_bar();
+        if on {
+            window::show();
+        }
+        // Beim ersten Einschalten gleich die Einrichtung anbieten.
+        on && !self.provider().is_ready()
+    }
+
+    pub(super) fn set_summary_mode(&mut self, mode: ai::Summary) {
+        self.cfg.summary_mode = mode.code().to_string();
+        self.cfg.save();
+        self.show_assistant();
+        self.refresh_menu_bar();
+    }
+
+    /// Fasst den markierten Text bzw. den ganzen Text links zusammen; das Ergebnis erscheint
+    /// rechts und wird vorgelesen.
+    pub(super) fn summarize(&mut self) -> bool {
+        let provider = self.provider();
+        if !provider.is_ready() {
+            tray::balloon(self.hwnd, APP_NAME_TEXT, t("app.ai_not_ready"));
+            return false;
+        }
+        let Some(text) = window::text() else {
+            tray::balloon(self.hwnd, APP_NAME_TEXT, t("app.text_field_empty"));
+            return true;
+        };
+        if AI_BUSY.swap(true, Ordering::Relaxed) {
+            return true;
+        }
+        AI_CORRECTING.store(false, Ordering::Relaxed);
+        let text = self.prepare(text);
+        let mode = ai::Summary::from_code(&self.cfg.summary_mode);
+        AI_MINUTES.store(mode == ai::Summary::Minutes, Ordering::Relaxed);
+        AI_CANCEL.store(false, Ordering::Relaxed);
+        let hwnd = self.hwnd.0 as isize;
+        window::set_ai_busy(true);
+        window::set_title(Some(t("app.ai_working")));
+        window::set_result_label(if mode == ai::Summary::Minutes {
+            "assist.minutes"
+        } else {
+            "assist.result"
+        });
+        *AI_STARTED.lock().unwrap() = Some(std::time::Instant::now());
+        window::set_result_live(t("app.ai_single"));
+        std::thread::spawn(move || {
+            let post = |msg: u32, wparam: usize, lparam: isize| unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(hwnd as *mut _)),
+                    msg,
+                    WPARAM(wparam),
+                    LPARAM(lparam),
+                );
+            };
+            let result = provider.summarize(
+                &text,
+                mode,
+                |step, steps| post(WM_AI_PROGRESS, step, steps as isize),
+                ai_streamer(hwnd, true),
+            );
+            *AI_RESULT.lock().unwrap() = Some(result);
+            post(WM_AI_DONE, 0, 0);
+        });
+        true
+    }
+
+    pub(super) fn on_ai_done(&mut self) {
+        AI_BUSY.store(false, Ordering::Relaxed);
+        window::set_ai_busy(false);
+        window::set_title(None);
+        match AI_RESULT.lock().unwrap().take() {
+            Some(Ok(result)) if AI_FOR_PROGRAM.swap(false, Ordering::Relaxed) => {
+                self.replace_in_program(&result);
+                dictbar::set_state(dictbar::State::Finished);
+            }
+            Some(Ok(result)) if AI_CORRECTING.load(Ordering::Relaxed) => {
+                window::set_result_label("assist.corrected");
+                window::set_text_in(window::Pane::Result, &to_crlf(&result));
+                dictbar::set_state(dictbar::State::Finished);
+            }
+            Some(Ok(minutes)) if AI_MINUTES.swap(false, Ordering::Relaxed) => {
+                // Ein Protokoll ist zum Lesen und Weitergeben da, nicht zum Vorlesen.
+                window::set_result_label("assist.minutes");
+                window::set_text_in(window::Pane::Result, &to_crlf(&minutes));
+            }
+            Some(Ok(summary)) => {
+                self.stop();
+                window::set_result_label("assist.result");
+                window::set_text_in(window::Pane::Result, &to_crlf(&summary));
+                self.speak_pane(window::Pane::Result);
+            }
+            // Abgebrochen: das bis dahin Geschriebene bleibt stehen.
+            Some(Err(error)) if error == t("err.cancelled") => {
+                AI_FOR_PROGRAM.store(false, Ordering::Relaxed);
+                AI_MINUTES.store(false, Ordering::Relaxed);
+                dictbar::set_state(dictbar::State::Finished);
+            }
+            Some(Err(error)) => {
+                AI_FOR_PROGRAM.store(false, Ordering::Relaxed);
+                dictbar::set_state(dictbar::State::Finished);
+                let text = HSTRING::from(format!("{}\n\n{error}", t("app.ai_failed")));
+                unsafe {
+                    MessageBoxW(window::visible(), &text, APP_NAME, MB_ICONWARNING);
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn apply_ai_settings(&mut self, provider: ai::Provider, custom: String) {
+        self.cfg.correction_custom = custom;
+        self.cfg.ai_kind = provider.kind.code().to_string();
+        self.cfg.ai_url = provider.url;
+        self.cfg.ai_key = ai::protect(&provider.key);
+        self.cfg.ai_model = provider.model;
+        self.cfg.save();
+        self.show_assistant();
+        self.refresh_menu_bar();
+    }
+}
