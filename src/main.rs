@@ -14,6 +14,9 @@ mod ai;
 mod aicheck;
 mod aisetup;
 mod aivoices;
+mod app_ai;
+mod app_dictate;
+mod app_system;
 mod audio;
 mod config;
 mod dictation;
@@ -51,6 +54,15 @@ mod update;
 mod window;
 mod zip;
 
+use app_ai::{
+    ai_progress_text, ai_streamer, choose_recording, correction_label, on_transcribe_done,
+    open_ai_settings, open_ai_setup, open_ai_voices, provider_name, summary_label, transcribe,
+};
+use app_dictate::{dictate_anywhere, on_dictbar_action, open_dict_setup, DictTarget};
+use app_system::{
+    autostart_command, autostart_enabled, check_update_now, on_manual_update, on_update_found,
+    open_settings, open_url, set_autostart, settings_values, show_about,
+};
 use docload::{
     chapter_label, chapter_step, forget_recent, load_file, on_file_loaded, open_file, DocChapter,
     OpenDoc,
@@ -364,63 +376,6 @@ static AI_PARTIAL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new(
 /// Zeitpunkt, zu dem die laufende Zusammenfassung begann (für die Restzeit).
 static AI_STARTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
-/// Statusanzeige für das Ergebnisfeld bei langen Texten: Teil x von y, Balken, Restzeit.
-/// `None` bei kurzen Texten (ein Schritt).
-fn ai_progress_text(step: usize, steps: usize) -> Option<String> {
-    if steps <= 1 || step == 0 {
-        return None;
-    }
-    let headline = if step >= steps {
-        t("app.ai_final").to_string()
-    } else {
-        t("app.ai_reading")
-            .replacen("{}", &step.to_string(), 1)
-            .replacen("{}", &(steps - 1).to_string(), 1)
-    };
-    const CELLS: usize = 24;
-    let done = ((step - 1) * CELLS / steps).min(CELLS);
-    let bar = format!("{}{}", "■".repeat(done), "□".repeat(CELLS - done));
-    let elapsed = AI_STARTED
-        .lock()
-        .unwrap()
-        .map_or(0.0, |s| s.elapsed().as_secs_f64());
-    let eta = match ai::remaining_minutes(step - 1, steps, elapsed) {
-        None => t("app.ai_eta_unknown").to_string(),
-        Some(0) => t("app.ai_eta_soon").to_string(),
-        Some(1) => t("app.ai_eta_one").to_string(),
-        Some(m) => t("app.ai_eta_minutes").replacen("{}", &m.to_string(), 1),
-    };
-    Some(format!("{headline}\n\n{bar}\n\n{eta}"))
-}
-
-fn ai_streamer(hwnd: isize, show: bool) -> impl FnMut(&str) -> bool {
-    let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
-    move |text: &str| {
-        if text.is_empty() && ai::RETRY_WAIT.load(Ordering::Relaxed) > 0 {
-            unsafe {
-                let _ = PostMessageW(
-                    Some(HWND(hwnd as *mut _)),
-                    WM_AI_DELTA,
-                    WPARAM(1),
-                    LPARAM(0),
-                );
-            }
-        }
-        if show && !text.is_empty() && last.elapsed() >= std::time::Duration::from_millis(120) {
-            last = std::time::Instant::now();
-            *AI_PARTIAL.lock().unwrap() = text.to_string();
-            unsafe {
-                let _ = PostMessageW(
-                    Some(HWND(hwnd as *mut _)),
-                    WM_AI_DELTA,
-                    WPARAM(0),
-                    LPARAM(0),
-                );
-            }
-        }
-        !AI_CANCEL.load(Ordering::Relaxed)
-    }
-}
 /// Die laufende Zusammenfassung ist ein Protokoll (wird nicht gleich vorgelesen).
 static AI_MINUTES: AtomicBool = AtomicBool::new(false);
 /// Eine Aufnahme wird gerade abgeschrieben; `TRANSCRIBE_CANCEL` bricht ab.
@@ -433,15 +388,6 @@ static TRANSCRIPT: std::sync::Mutex<Option<Result<(String, f64, Vec<(f64, String
 static AI_FOR_PROGRAM: AtomicBool = AtomicBool::new(false);
 /// Name in der Diktier-Pille, wenn ins eigene Fenster diktiert wird.
 const APP_NAME_TEXT: &str = "Hedgie";
-
-/// Wohin ein Diktat schreibt.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum DictTarget {
-    /// Ins Textfeld des Vorleser-Fensters.
-    Window,
-    /// In ein anderes Programm (Fenster als Zahl), per Tastatureingabe.
-    Program(isize),
-}
 
 /// Im laufenden Diktat wurde schon Text erkannt (sonst gibt es nichts zu korrigieren).
 static DICT_GOT_TEXT: AtomicBool = AtomicBool::new(false);
@@ -2648,67 +2594,6 @@ unsafe fn item(menu: HMENU, id: u32, text: &str, enabled: bool, checked: bool) {
     );
 }
 
-fn autostart_enabled() -> bool {
-    unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            RUN_KEY,
-            RUN_VALUE,
-            RRF_RT_REG_SZ,
-            None,
-            None,
-            None,
-        ) == ERROR_SUCCESS
-    }
-}
-
-/// Der eingetragene Befehl des Autostarts, falls vorhanden.
-fn autostart_command() -> Option<String> {
-    let mut buffer = [0u16; 1024];
-    let mut size = (buffer.len() * 2) as u32;
-    unsafe {
-        let status = RegGetValueW(
-            HKEY_CURRENT_USER,
-            RUN_KEY,
-            RUN_VALUE,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buffer.as_mut_ptr() as *mut _),
-            Some(&mut size),
-        );
-        if status != ERROR_SUCCESS {
-            return None;
-        }
-    }
-    let len = buffer
-        .iter()
-        .position(|&unit| unit == 0)
-        .unwrap_or(buffer.len());
-    Some(String::from_utf16_lossy(&buffer[..len]))
-}
-
-fn set_autostart(enable: bool) {
-    unsafe {
-        if !enable {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE);
-            return;
-        }
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        let value = HSTRING::from(format!("\"{}\" {ARG_TRAY}", exe.display()));
-        let bytes = (value.len() as u32 + 1) * 2;
-        let _ = RegSetKeyValueW(
-            HKEY_CURRENT_USER,
-            RUN_KEY,
-            RUN_VALUE,
-            REG_SZ.0,
-            Some(value.as_ptr() as *const _),
-            bytes,
-        );
-    }
-}
-
 /// Zeigt das Menü an der Mausposition. `selection` wie bei [`App::build_menu`], aber mit dem Text.
 fn show_menu(hwnd: HWND, selection: Option<Option<String>>) {
     if MENU_OPEN.swap(true, Ordering::Relaxed) {
@@ -2828,56 +2713,6 @@ fn run(cmd: u32, selection: Option<String>) {
     }
 }
 
-/// Fragt GitHub sofort nach einer neueren Version; das Ergebnis kommt als `WM_UPDATE_MANUAL`.
-fn check_update_now() {
-    let Some(hwnd) = with_app(|app| app.hwnd.0 as isize) else {
-        return;
-    };
-    std::thread::spawn(move || {
-        let code = match update::check_now() {
-            None => 0,
-            Some(None) => 1,
-            Some(Some(_)) => 2,
-        };
-        unsafe {
-            let _ = PostMessageW(
-                Some(HWND(hwnd as *mut _)),
-                WM_UPDATE_MANUAL,
-                WPARAM(code),
-                LPARAM(0),
-            );
-        }
-    });
-}
-
-fn on_manual_update(code: usize) {
-    let owner = window::visible();
-    unsafe {
-        match (code, update::newer_version()) {
-            (2, Some(version)) => {
-                let text = HSTRING::from(t("app.update_available").replace("{}", &version));
-                if MessageBoxW(owner, &text, APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES {
-                    open_url(update::RELEASES_URL);
-                }
-                with_app(|app| app.refresh_menu_bar());
-            }
-            (1, _) => {
-                let text =
-                    HSTRING::from(t("app.up_to_date").replace("{}", env!("CARGO_PKG_VERSION")));
-                MessageBoxW(owner, &text, APP_NAME, MB_ICONINFORMATION);
-            }
-            _ => {
-                MessageBoxW(
-                    owner,
-                    &HSTRING::from(t("app.update_check_failed")),
-                    APP_NAME,
-                    MB_ICONWARNING,
-                );
-            }
-        }
-    }
-}
-
 /// Startet die Auswahl eines Bildschirmausschnitts; der Text darin wird erkannt und vorgelesen.
 fn screen_ocr() {
     if !snip::is_open() {
@@ -2911,296 +2746,6 @@ fn on_ocr_done() {
         Some(Ok(text)) if !text.trim().is_empty() => app.speak(Some(text.trim().to_string()), ""),
         Some(Err(error)) => tray::balloon(app.hwnd, APP_NAME_TEXT, &error),
         _ => tray::balloon(app.hwnd, APP_NAME_TEXT, t("app.no_text_recognized")),
-    });
-}
-
-/// Dateiauswahl für eine Aufnahme.
-fn choose_recording() -> Option<String> {
-    let mut file = [0u16; 1024];
-    let all: Vec<String> = audio::EXTENSIONS.iter().map(|e| format!("*.{e}")).collect();
-    let filter = format!("{}\0{}\0\0", t("app.recordings"), all.join(";"));
-    let filter: Vec<u16> = filter.encode_utf16().collect();
-    let mut dialog = OPENFILENAMEW {
-        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: window::visible().unwrap_or_default(),
-        lpstrFilter: PCWSTR(filter.as_ptr()),
-        lpstrFile: PWSTR(file.as_mut_ptr()),
-        nMaxFile: file.len() as u32,
-        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
-        ..Default::default()
-    };
-    unsafe { GetOpenFileNameW(&mut dialog) }.as_bool().then(|| {
-        let len = file
-            .iter()
-            .position(|&unit| unit == 0)
-            .unwrap_or(file.len());
-        String::from_utf16_lossy(&file[..len])
-    })
-}
-
-/// Schreibt eine Aufnahme im Hintergrund ab; danach entsteht mit KI das Protokoll.
-fn transcribe(path: String) {
-    let owner = window::visible();
-    let message = |text: &str| unsafe {
-        MessageBoxW(owner, &HSTRING::from(text), APP_NAME, MB_ICONINFORMATION);
-    };
-    if with_app(|app| app.cfg.assistant) != Some(true) {
-        message(t("audio.needs_assistant"));
-        return;
-    }
-    let Some(model) = dictation::best_installed() else {
-        open_dict_setup();
-        return;
-    };
-    if TRANSCRIBING.swap(true, Ordering::Relaxed) {
-        message(t("audio.busy"));
-        return;
-    }
-    TRANSCRIBE_CANCEL.store(false, Ordering::Relaxed);
-    let Some(hwnd) = with_app(|app| app.hwnd.0 as isize) else {
-        return;
-    };
-    with_app(|app| app.refresh_menu_bar());
-    window::set_title(Some(&t("audio.reading").replace("{}", "0")));
-    let language = i18n::current().to_string();
-    std::thread::spawn(move || {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(
-                None,
-                windows::Win32::System::Com::COINIT_MULTITHREADED,
-            );
-        }
-        let post = |msg: u32, wparam: usize| unsafe {
-            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(wparam), LPARAM(0));
-        };
-        let cancelled = || TRANSCRIBE_CANCEL.load(Ordering::Relaxed);
-        let name = std::path::Path::new(&path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        // Entpacken zählt bis 5 %, das Erkennen den Rest.
-        let result = audio::decode(&path, |done, total| {
-            if total > 0.0 {
-                post(WM_TRANSCRIBE_PROGRESS, (done / total * 5.0) as usize);
-            }
-            !cancelled()
-        })
-        .and_then(|samples| {
-            let duration = samples.len() as f64 / audio::RATE as f64;
-            let lines =
-                dictation::transcribe_recording(&samples, model, &language, |done, total| {
-                    post(
-                        WM_TRANSCRIBE_PROGRESS,
-                        5 + (done / total.max(1.0) * 95.0) as usize,
-                    );
-                    !cancelled()
-                })?;
-            Ok((name, duration, lines))
-        });
-        *TRANSCRIPT.lock().unwrap() = Some(result);
-        post(WM_TRANSCRIBE_DONE, 0);
-    });
-}
-
-fn on_transcribe_done() {
-    TRANSCRIBING.store(false, Ordering::Relaxed);
-    window::set_title(None);
-    with_app(|app| app.refresh_menu_bar());
-    match TRANSCRIPT.lock().unwrap().take() {
-        Some(Ok((name, duration, lines))) => {
-            if lines.is_empty() {
-                unsafe {
-                    MessageBoxW(
-                        window::visible(),
-                        &HSTRING::from(t("audio.no_speech")),
-                        APP_NAME,
-                        MB_ICONINFORMATION,
-                    );
-                }
-                return;
-            }
-            let header = t("audio.header").replacen("{}", &name, 1).replacen(
-                "{}",
-                &audio::timestamp(duration),
-                1,
-            );
-            let mut text = format!("{header}\r\n\r\n");
-            for (start, line) in &lines {
-                text.push_str(&format!("[{}] {line}\r\n", audio::timestamp(*start)));
-            }
-            with_app(|app| {
-                app.stop();
-                app.leave_doc();
-            });
-            window::set_text(&text);
-            window::show();
-            window::mark(0, 0);
-            // Mit KI gleich das Protokoll dazu.
-            with_app(|app| {
-                if app.provider().is_ready() {
-                    app.set_summary_mode(ai::Summary::Minutes);
-                    app.summarize();
-                }
-            });
-        }
-        Some(Err(error)) if error != t("err.cancelled") => unsafe {
-            MessageBoxW(
-                window::visible(),
-                &HSTRING::from(error),
-                APP_NAME,
-                MB_ICONWARNING,
-            );
-        },
-        _ => {}
-    }
-}
-
-fn open_ai_voices() {
-    aivoices::open(window::visible(), on_ai_voices_changed);
-}
-
-/// Nach Download (`Some` mit der neuen Stimme) oder Entfernen einer KI-Stimme.
-fn on_ai_voices_changed(new_voice: Option<String>) {
-    with_app(|app| {
-        let before = app.tts.current_voice_id();
-        app.tts.reload_voices();
-        app.fill_window();
-        if let Some(index) =
-            new_voice.and_then(|id| app.tts.voices().iter().position(|v| v.id == id))
-        {
-            app.select_voice(index);
-        } else if app.tts.current_voice_id() != before {
-            // Die eingestellte Stimme wurde entfernt; es gilt wieder die Windows-Stimme.
-            app.stop();
-            if let Some(id) = app.tts.current_voice_id() {
-                app.cfg.voice = id;
-                app.cfg.save();
-            }
-            app.sync_window();
-        }
-    });
-}
-
-fn summary_label(mode: ai::Summary) -> &'static str {
-    match mode {
-        ai::Summary::Short => t("summary.short"),
-        ai::Summary::Bullets => t("summary.bullets"),
-        ai::Summary::Detailed => t("summary.detailed"),
-        ai::Summary::Minutes => t("summary.minutes"),
-    }
-}
-
-fn provider_name(kind: ai::Kind) -> &'static str {
-    match kind {
-        ai::Kind::None => t("aiset.kind_none"),
-        ai::Kind::Ollama => "Ollama",
-        ai::Kind::OpenAi => t("assist.cloud"),
-    }
-}
-
-/// Die ausführlichen KI-Einstellungen: Seite „KI-Assistent“ der Einstellungen.
-fn open_ai_settings() {
-    open_settings(settings::Page::Ai);
-}
-
-/// Der Einrichtungsassistent: eine Frage, ein Knopf. Die ausführlichen KI-Einstellungen sind
-/// von dort aus erreichbar.
-fn open_ai_setup() {
-    let Some(provider) = with_app(|app| app.provider()) else {
-        return;
-    };
-    aisetup::open(
-        window::visible(),
-        &provider,
-        |provider| {
-            // Ist das Einstellungsfenster offen, zeigt es den neuen Anbieter gleich mit.
-            settings::set_provider(&provider);
-            with_app(|app| {
-                let custom = app.cfg.correction_custom.clone();
-                app.apply_ai_settings(provider, custom);
-            });
-        },
-        open_ai_settings,
-    );
-}
-
-/// Klick in der Diktier-Pille.
-fn on_dictbar_action(action: dictbar::Action) {
-    let needs_setup = with_app(|app| match action {
-        dictbar::Action::Finish => {
-            if app.dictation.is_some() {
-                app.dict_skip_correct = true;
-                app.toggle_dictation_to(app.dict_target);
-            }
-            false
-        }
-        dictbar::Action::Correct => {
-            app.correct_dictation();
-            false
-        }
-        dictbar::Action::ReadBack => {
-            app.read_back_dictation();
-            false
-        }
-        dictbar::Action::Close => {
-            if app.dictation.is_some() {
-                app.toggle_dictation_to(app.dict_target);
-            }
-            app.dict_waiting.clear();
-            dictbar::hide();
-            app.update_pill();
-            false
-        }
-        dictbar::Action::Poll => {
-            if app.flush_dictation() {
-                let state = if app.dictation.is_some() {
-                    dictbar::State::Listening
-                } else {
-                    dictbar::State::Finished
-                };
-                dictbar::set_state(state);
-            }
-            false
-        }
-    });
-    if needs_setup == Some(true) {
-        open_dict_setup();
-    }
-}
-
-/// Strg+Alt+D: diktiert in das Programm im Vordergrund (oder ins Vorleser-Fenster).
-fn dictate_anywhere() {
-    let foreground = typing::foreground();
-    if window::visible() != Some(foreground)
-        && with_app(|app| app.dictation.is_none()) == Some(true)
-        && typing::foreground_is_elevated()
-    {
-        // Windows lässt Tastatureingaben in Fenster mit höheren Rechten nicht durch.
-        with_app(|app| tray::balloon(app.hwnd, APP_NAME_TEXT, t("app.elevated_window")));
-        return;
-    }
-    let target = if window::visible() == Some(foreground) {
-        DictTarget::Window
-    } else {
-        DictTarget::Program(foreground.0 as isize)
-    };
-    let needs_setup = with_app(|app| {
-        let target = if app.dictation.is_some() {
-            app.dict_target
-        } else {
-            target
-        };
-        !app.toggle_dictation_to(target)
-    });
-    if needs_setup == Some(true) {
-        open_dict_setup();
-    }
-}
-
-fn open_dict_setup() {
-    dictsetup::open(window::visible(), |_| {
-        settings::refresh_dictation();
-        with_app(|app| app.show_assistant());
     });
 }
 
@@ -3332,131 +2877,6 @@ fn on_player_action(action: player::Action) {
             app.update_player();
         }
     });
-}
-
-fn correction_label(mode: ai::Correction) -> &'static str {
-    match mode {
-        ai::Correction::Spelling => t("correction.spelling"),
-        ai::Correction::Style => t("correction.style"),
-        ai::Correction::Rewrite => t("correction.rewrite"),
-        ai::Correction::Custom => t("correction.custom"),
-    }
-}
-
-fn settings_values(cfg: &Config, provider: ai::Provider, autostart: bool) -> settings::Values {
-    settings::Values {
-        volume: cfg.volume,
-        auto_language: cfg.auto_language,
-        clean_text: cfg.clean_text,
-        skip_page_edges: cfg.skip_page_edges,
-        page_edges_ai: cfg.page_edges_ai,
-        microphone: cfg.microphone.clone(),
-        dict_clean_fillers: cfg.dict_clean_fillers,
-        dict_auto_correct: cfg.dict_auto_correct,
-        correction_mode: cfg.correction_mode.clone(),
-        correction_custom: cfg.correction_custom.clone(),
-        assistant: cfg.assistant,
-        provider,
-        hotkey_read: cfg.hotkey_read.clone(),
-        hotkey_pause: cfg.hotkey_pause.clone(),
-        hotkey_menu: cfg.hotkey_menu.clone(),
-        hotkey_ocr: cfg.hotkey_ocr.clone(),
-        hotkey_dictate: cfg.hotkey_dictate.clone(),
-        hotkey_faster: cfg.hotkey_faster.clone(),
-        hotkey_slower: cfg.hotkey_slower.clone(),
-        hotkey_louder: cfg.hotkey_louder.clone(),
-        hotkey_quieter: cfg.hotkey_quieter.clone(),
-        mouse_menu: cfg.mouse_menu.clone(),
-        language: cfg.language.clone(),
-        theme: cfg.theme.clone(),
-        autostart,
-        close_to_pill: cfg.close_to_pill,
-        remember_text: cfg.remember_text,
-        update_check: cfg.update_check,
-        proxy: cfg.proxy.clone(),
-    }
-}
-
-fn open_settings(page: settings::Page) {
-    let Some((values, items, selected, rate)) = with_app(|app| {
-        (
-            app.settings(),
-            app.voice_items(),
-            app.current_voice(),
-            app.rate_index(),
-        )
-    }) else {
-        return;
-    };
-    let voices = settings::Voices {
-        items,
-        selected,
-        rates: RATES.iter().map(|(_, key)| t(key).to_string()).collect(),
-        rate,
-    };
-    let callbacks = settings::Callbacks {
-        on_voice: |voice, rate| {
-            with_app(|app| {
-                if let Some(voice) = voice.filter(|v| Some(*v) != app.current_voice()) {
-                    app.select_voice(voice);
-                }
-                if rate != app.rate_index() {
-                    app.select_rate(rate);
-                }
-            });
-        },
-        on_sample: || {
-            with_app(App::speak_sample);
-        },
-        on_ai_voices: open_ai_voices,
-        on_dict_setup: open_dict_setup,
-        on_ai_setup: open_ai_setup,
-        on_save: |values| {
-            if with_app(|app| app.apply_settings(values)) == Some(true) {
-                open_ai_setup();
-            }
-        },
-    };
-    settings::open(window::visible(), page, values, voices, callbacks);
-}
-
-fn open_url(url: &str) {
-    unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            &HSTRING::from(url),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
-}
-
-fn on_update_found() {
-    with_app(|app| {
-        app.cfg.last_update_check = update::last_check();
-        app.cfg.save();
-    });
-    if let (Some(version), Some(hwnd)) = (update::newer_version(), with_app(|app| app.hwnd)) {
-        let text = t("app.version_available_click_here").replace("{}", &version);
-        tray::balloon_tagged(hwnd, t("app.new_version"), &text, BALLOON_UPDATE);
-    }
-}
-
-/// Version und Hersteller. Läuft als eigenes Meldungsfenster, deshalb außerhalb von `with_app`.
-fn show_about() {
-    let body = t("app.reads_selected_text_aloud");
-    let text = HSTRING::from(format!("Hedgie {}\n{body}", env!("CARGO_PKG_VERSION")));
-    let title = HSTRING::from(t("app.about_vorleser_2"));
-    unsafe {
-        MessageBoxW(
-            window::visible(),
-            &text,
-            &title,
-            MB_ICONINFORMATION | MB_SETFOREGROUND,
-        );
-    }
 }
 
 /// Menü mit "Markierten Text vorlesen" an der Mausposition (Tastenkombination oder Mausauslöser).
