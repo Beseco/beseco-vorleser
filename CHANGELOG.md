@@ -2,6 +2,10 @@
 
 Alle nennenswerten Änderungen an Hedgie (bis 0.5 „Vorleser“). Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.11 – in Arbeit
+
+- Neu: **Tempo und Lautstärke per Tastenkombination** – Strg+Alt+Pfeil hoch/runter ändert das Tempo um eine Stufe, Strg+Alt+Pfeil rechts/links die Lautstärke um 10 Prozentpunkte, auch während des Vorlesens, ohne dass es abbricht. Eine kurze Meldung zeigt den neuen Wert; er wird gemerkt. Windows-Stimmen übernehmen die Änderung sofort, KI-Stimmen die Lautstärke sofort und das Tempo ab dem nächsten Satz. Die Tasten stehen in `settings.ini` (`hotkey_faster`, `hotkey_slower`, `hotkey_louder`, `hotkey_quieter`); Pfeiltasten sind dort jetzt als „Hoch“, „Runter“, „Links“, „Rechts“ erlaubt
+
 ## 0.10.1 – 2026-12-24
 
 - Behoben: Der Bau der Setup-Datei bei GitHub brach ab (Installationsprogramm-Baukasten in falscher Version angefordert). Inhaltlich entspricht 0.10.1 der Version 0.10.0, die deshalb keine Setup-Datei bekam

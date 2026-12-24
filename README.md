@@ -30,6 +30,8 @@ Voraussetzung ist Windows 10 oder 11 (64 Bit).
 | Hedgie-Menü an der Mausposition | Strg+Rechtsklick oder Strg+Alt+M |
 | Text vom Bildschirm erkennen und vorlesen (Rahmen aufziehen) | Strg+Alt+O |
 | Diktieren in das Programm im Vordergrund (mit Officeassistent) | Strg+Alt+D |
+| Beim Vorlesen schneller / langsamer (eine Stufe) | Strg+Alt+Pfeil hoch / Pfeil runter |
+| Beim Vorlesen lauter / leiser (10 Prozentpunkte) | Strg+Alt+Pfeil rechts / Pfeil links |
 | Fenster öffnen | Linksklick auf das Symbol im Infobereich |
 | Menü mit Stimme, Geschwindigkeit, Einstellungen | Rechtsklick auf das Symbol |
 

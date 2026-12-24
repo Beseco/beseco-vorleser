@@ -150,6 +150,10 @@ const HOTKEY_PAUSE: i32 = 2;
 const HOTKEY_MENU: i32 = 3;
 const HOTKEY_OCR: i32 = 4;
 const HOTKEY_DICTATE: i32 = 5;
+const HOTKEY_FASTER: i32 = 6;
+const HOTKEY_SLOWER: i32 = 7;
+const HOTKEY_LOUDER: i32 = 8;
+const HOTKEY_QUIETER: i32 = 9;
 
 const CMD_READ_SELECTION: u32 = 1;
 const CMD_READ_CLIPBOARD: u32 = 2;
@@ -560,6 +564,10 @@ impl App {
             (HOTKEY_MENU, &self.cfg.hotkey_menu),
             (HOTKEY_OCR, &self.cfg.hotkey_ocr),
             (HOTKEY_DICTATE, &self.cfg.hotkey_dictate),
+            (HOTKEY_FASTER, &self.cfg.hotkey_faster),
+            (HOTKEY_SLOWER, &self.cfg.hotkey_slower),
+            (HOTKEY_LOUDER, &self.cfg.hotkey_louder),
+            (HOTKEY_QUIETER, &self.cfg.hotkey_quieter),
         ];
         let mut failed = Vec::new();
         for (id, text) in hotkeys {
@@ -640,6 +648,10 @@ impl App {
             HOTKEY_MENU,
             HOTKEY_OCR,
             HOTKEY_DICTATE,
+            HOTKEY_FASTER,
+            HOTKEY_SLOWER,
+            HOTKEY_LOUDER,
+            HOTKEY_QUIETER,
         ] {
             unsafe {
                 let _ = UnregisterHotKey(Some(self.hwnd), id);
@@ -1439,6 +1451,32 @@ impl App {
         }
         self.sync_window();
         self.update_player();
+    }
+
+    /// Tempo per Tastenkombination ändern (auch während des Vorlesens), merken und kurz anzeigen.
+    fn nudge_rate(&mut self, delta: i32) {
+        let rate = config::step_rate(self.cfg.rate, delta);
+        if rate != self.cfg.rate {
+            self.tts.set_rate(rate);
+            self.cfg.rate = rate;
+            self.cfg.save();
+        }
+        self.sync_window();
+        self.update_player();
+        let text = t("app.speed_now").replace("{}", &speed_label(rate));
+        tray::balloon(self.hwnd, APP_NAME_TEXT, &text);
+    }
+
+    /// Lautstärke per Tastenkombination ändern (auch während des Vorlesens), merken und anzeigen.
+    fn nudge_volume(&mut self, delta: i32) {
+        let volume = config::step_volume(self.cfg.volume, delta);
+        if volume != self.cfg.volume {
+            self.tts.set_volume(volume);
+            self.cfg.volume = volume;
+            self.cfg.save();
+        }
+        let text = t("app.volume_now").replace("{}", &volume.to_string());
+        tray::balloon(self.hwnd, APP_NAME_TEXT, &text);
     }
 
     /// Kurzer Beispielsatz in der Sprache der eingestellten Stimme.
@@ -4082,6 +4120,18 @@ fn on_hotkey(hwnd: HWND, id: i32) {
         HOTKEY_MENU => show_selection_menu(hwnd),
         HOTKEY_OCR => screen_ocr(),
         HOTKEY_DICTATE => dictate_anywhere(),
+        HOTKEY_FASTER => {
+            with_app(|app| app.nudge_rate(1));
+        }
+        HOTKEY_SLOWER => {
+            with_app(|app| app.nudge_rate(-1));
+        }
+        HOTKEY_LOUDER => {
+            with_app(|app| app.nudge_volume(10));
+        }
+        HOTKEY_QUIETER => {
+            with_app(|app| app.nudge_volume(-10));
+        }
         _ => {}
     }
 }

@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -316,6 +316,9 @@ struct Shared {
     cancel: AtomicBool,
     paused: AtomicBool,
     device: AtomicIsize,
+    /// Aktuelle Wünsche; Tempo gilt ab dem nächsten Satz, Lautstärke sofort.
+    rate: AtomicI32,
+    volume: AtomicU32,
     status: Mutex<Status>,
 }
 
@@ -337,6 +340,8 @@ impl Session {
             cancel: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             device: AtomicIsize::new(0),
+            rate: AtomicI32::new(rate),
+            volume: AtomicU32::new(volume),
             status: Mutex::new(Status::default()),
         });
         let worker = shared.clone();
@@ -352,6 +357,22 @@ impl Session {
             notify();
         });
         Session { shared }
+    }
+
+    /// Neues Tempo (-10 bis 10): Piper wird dafür vor dem nächsten Satz neu gestartet.
+    pub fn set_rate(&self, rate: i32) {
+        self.shared.rate.store(rate.clamp(-10, 10), Relaxed);
+    }
+
+    /// Neue Lautstärke in Prozent, hörbar sofort.
+    pub fn set_volume(&self, volume: u32) {
+        let volume = volume.min(100);
+        self.shared.volume.store(volume, Relaxed);
+        if let Some(device) = self.device() {
+            unsafe {
+                waveOutSetVolume(Some(device), wave_level(volume));
+            }
+        }
     }
 
     pub fn pause(&self) {
@@ -544,6 +565,12 @@ struct Buffer {
     range: (u32, u32),
 }
 
+/// Lautstärke in Prozent als Wert für `waveOutSetVolume` (links und rechts).
+fn wave_level(volume: u32) -> u32 {
+    let level = volume.min(100) * 0xFFFF / 100;
+    level | (level << 16)
+}
+
 fn play(
     shared: &Shared,
     key: &str,
@@ -552,6 +579,7 @@ fn play(
     volume: u32,
     notify: &dyn Fn(),
 ) -> Result<(), String> {
+    let mut engine_rate = rate;
     let mut engine = start_engine(key, rate).map_err(|e| e.to_string())?;
     let mut stdin = engine
         .stdin
@@ -589,9 +617,8 @@ fn play(
         let _ = engine.kill();
         return Err(t("err.no_audio_device").to_string());
     }
-    let level = volume.min(100) * 0xFFFF / 100;
     unsafe {
-        waveOutSetVolume(Some(device), level | (level << 16));
+        waveOutSetVolume(Some(device), wave_level(volume));
         if shared.paused.load(Relaxed) {
             waveOutPause(device);
         }
@@ -626,6 +653,27 @@ fn play(
         }
         // Höchstens drei Sätze im Voraus, damit Pausen und Stopp sofort greifen.
         if queue.len() < 3 && next < sentences.len() {
+            // Tempo geändert: Piper mit neuer Lautlänge neu starten (gilt ab diesem Satz).
+            let wanted = shared.rate.load(Relaxed);
+            if wanted != engine_rate {
+                let _ = engine.kill();
+                let _ = engine.wait();
+                engine = match start_engine(key, wanted) {
+                    Ok(engine) => engine,
+                    Err(e) => {
+                        result = Err(e.to_string());
+                        break;
+                    }
+                };
+                engine_rate = wanted;
+                let (Some(new_in), Some(new_out)) = (engine.stdin.take(), engine.stdout.take())
+                else {
+                    result = Err(t("err.piper_failed").to_string());
+                    break;
+                };
+                stdin = new_in;
+                stdout = BufReader::new(new_out);
+            }
             let sentence = &sentences[next];
             next += 1;
             let Some(pipe) = AudioPipe::create() else {
