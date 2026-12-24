@@ -616,6 +616,10 @@ impl App {
         self.cfg.hotkey_menu = values.hotkey_menu;
         self.cfg.hotkey_ocr = values.hotkey_ocr;
         self.cfg.hotkey_dictate = values.hotkey_dictate;
+        self.cfg.hotkey_faster = values.hotkey_faster;
+        self.cfg.hotkey_slower = values.hotkey_slower;
+        self.cfg.hotkey_louder = values.hotkey_louder;
+        self.cfg.hotkey_quieter = values.hotkey_quieter;
         self.cfg.mouse_menu = values.mouse_menu;
         self.cfg.volume = values.volume;
         self.cfg.clean_text = values.clean_text;
@@ -1799,6 +1803,10 @@ impl App {
         for (name, value) in [
             ("{read}", &self.cfg.hotkey_read),
             ("{pause}", &self.cfg.hotkey_pause),
+            ("{faster}", &self.cfg.hotkey_faster),
+            ("{slower}", &self.cfg.hotkey_slower),
+            ("{louder}", &self.cfg.hotkey_louder),
+            ("{quieter}", &self.cfg.hotkey_quieter),
             ("{menu}", &self.cfg.hotkey_menu),
             ("{ocr}", &self.cfg.hotkey_ocr),
             ("{mouse}", &self.cfg.mouse_menu),
@@ -3635,6 +3643,10 @@ fn settings_values(cfg: &Config, provider: ai::Provider, autostart: bool) -> set
         hotkey_menu: cfg.hotkey_menu.clone(),
         hotkey_ocr: cfg.hotkey_ocr.clone(),
         hotkey_dictate: cfg.hotkey_dictate.clone(),
+        hotkey_faster: cfg.hotkey_faster.clone(),
+        hotkey_slower: cfg.hotkey_slower.clone(),
+        hotkey_louder: cfg.hotkey_louder.clone(),
+        hotkey_quieter: cfg.hotkey_quieter.clone(),
         mouse_menu: cfg.mouse_menu.clone(),
         language: cfg.language.clone(),
         theme: cfg.theme.clone(),
