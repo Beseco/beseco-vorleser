@@ -31,6 +31,8 @@ Requires Windows 10 or 11 (64-bit).
 | Pause and resume | Ctrl+Alt+P |
 | Hedgie menu at the mouse position | Ctrl+right-click or Ctrl+Alt+M |
 | Recognize and read text on screen (drag a frame) | Ctrl+Alt+O |
+| While reading: faster / slower (one step) | Ctrl+Alt+Up / Down arrow |
+| While reading: louder / quieter (10 points) | Ctrl+Alt+Right / Left arrow |
 | Open the window | Left-click the notification area icon |
 | Menu with voice, speed and settings | Right-click the icon |
 

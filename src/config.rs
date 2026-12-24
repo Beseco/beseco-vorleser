@@ -28,6 +28,11 @@ pub struct Config {
     pub hotkey_ocr: String,
     /// Diktieren in das Programm im Vordergrund.
     pub hotkey_dictate: String,
+    /// Während des Vorlesens: schneller / langsamer / lauter / leiser.
+    pub hotkey_faster: String,
+    pub hotkey_slower: String,
+    pub hotkey_louder: String,
+    pub hotkey_quieter: String,
     /// Mausauslöser für das Menü, z. B. "Strg+Rechtsklick"; leer = aus.
     pub mouse_menu: String,
     /// Lautstärke in Prozent.
@@ -97,6 +102,10 @@ impl Default for Config {
             hotkey_menu: "Strg+Alt+M".into(),
             hotkey_ocr: "Strg+Alt+O".into(),
             hotkey_dictate: "Strg+Alt+D".into(),
+            hotkey_faster: "Strg+Alt+Hoch".into(),
+            hotkey_slower: "Strg+Alt+Runter".into(),
+            hotkey_louder: "Strg+Alt+Rechts".into(),
+            hotkey_quieter: "Strg+Alt+Links".into(),
             mouse_menu: "Strg+Rechtsklick".into(),
             volume: 100,
             clean_text: true,
@@ -150,6 +159,10 @@ impl Config {
                 "hotkey_menu" => cfg.hotkey_menu = value.to_string(),
                 "hotkey_ocr" => cfg.hotkey_ocr = value.to_string(),
                 "hotkey_dictate" => cfg.hotkey_dictate = value.to_string(),
+                "hotkey_faster" => cfg.hotkey_faster = value.to_string(),
+                "hotkey_slower" => cfg.hotkey_slower = value.to_string(),
+                "hotkey_louder" => cfg.hotkey_louder = value.to_string(),
+                "hotkey_quieter" => cfg.hotkey_quieter = value.to_string(),
                 "mouse_menu" => cfg.mouse_menu = value.to_string(),
                 "volume" => cfg.volume = value.parse().unwrap_or(100).min(100),
                 "clean_text" => cfg.clean_text = value != "0",
@@ -189,7 +202,7 @@ impl Config {
         format!(
             "# Vorleser-Einstellungen. Tastenkombinationen z. B. Strg+Alt+V, Ctrl+Shift+F9, Win+Alt+R; leer = aus.\r\n\
              # mouse_menu: Zusatztaste(n) + Rechtsklick, z. B. Strg+Rechtsklick oder Strg+Shift+Rechtsklick.\r\n\
-             voice={}\r\nrate={}\r\nhotkey_read={}\r\nhotkey_pause={}\r\nhotkey_menu={}\r\nhotkey_ocr={}\r\nhotkey_dictate={}\r\nmouse_menu={}\r\n\
+             voice={}\r\nrate={}\r\nhotkey_read={}\r\nhotkey_pause={}\r\nhotkey_menu={}\r\nhotkey_ocr={}\r\nhotkey_dictate={}\r\nhotkey_faster={}\r\nhotkey_slower={}\r\nhotkey_louder={}\r\nhotkey_quieter={}\r\nmouse_menu={}\r\n\
              volume={}\r\nclean_text={}\r\nalways_on_top={}\r\n\
              update_check={}\r\nlast_update_check={}\r\nlanguage={}\r\nproxy={}\r\n\
              remember_text={}\r\nresume_pos={}\r\nguide_shown={}\r\n\
@@ -202,6 +215,10 @@ impl Config {
             self.hotkey_menu,
             self.hotkey_ocr,
             self.hotkey_dictate,
+            self.hotkey_faster,
+            self.hotkey_slower,
+            self.hotkey_louder,
+            self.hotkey_quieter,
             self.mouse_menu,
             self.volume,
             self.clean_text as u8,
@@ -319,6 +336,10 @@ pub fn format_hotkey(mods: u32, vk: u32) -> Option<String> {
         0x70..=0x87 => format!("F{}", vk - 0x70 + 1),
         0x20 => "Leertaste".to_string(),
         0x13 => "Pause".to_string(),
+        0x26 => "Hoch".to_string(),
+        0x28 => "Runter".to_string(),
+        0x25 => "Links".to_string(),
+        0x27 => "Rechts".to_string(),
         _ => return None,
     };
     let names = [
@@ -352,8 +373,22 @@ fn parse_key(name: &str) -> Option<u32> {
     match name {
         "SPACE" | "LEERTASTE" => Some(0x20),
         "PAUSE" => Some(0x13),
+        "HOCH" | "UP" => Some(0x26),
+        "RUNTER" | "DOWN" => Some(0x28),
+        "LINKS" | "LEFT" => Some(0x25),
+        "RECHTS" | "RIGHT" => Some(0x27),
         _ => None,
     }
+}
+
+/// Tempo um `delta` Stufen ändern (SAPI-Stufen, begrenzt auf -10 bis 10).
+pub fn step_rate(rate: i32, delta: i32) -> i32 {
+    rate.saturating_add(delta).clamp(-10, 10)
+}
+
+/// Lautstärke um `delta` Prozentpunkte ändern (begrenzt auf 0 bis 100).
+pub fn step_volume(volume: u32, delta: i32) -> u32 {
+    (volume as i32).saturating_add(delta).clamp(0, 100) as u32
 }
 
 #[cfg(test)]
@@ -418,6 +453,10 @@ mod tests {
             hotkey_menu: "Win+Alt+M".into(),
             hotkey_ocr: String::new(),
             hotkey_dictate: "Strg+Shift+D".into(),
+            hotkey_faster: "Strg+Alt+F9".into(),
+            hotkey_slower: String::new(),
+            hotkey_louder: "Win+Alt+Rechts".into(),
+            hotkey_quieter: "Strg+Alt+Links".into(),
             mouse_menu: "Strg+Shift+Rechtsklick".into(),
             volume: 70,
             clean_text: false,
@@ -449,6 +488,43 @@ mod tests {
             theme: "dark".into(),
         };
         assert_eq!(Config::parse(&cfg.serialize()), cfg);
+    }
+
+    #[test]
+    fn arrow_keys_and_steps() {
+        assert_eq!(
+            parse_hotkey("Strg+Alt+Hoch"),
+            Some((MOD_CONTROL | MOD_ALT, 0x26))
+        );
+        assert_eq!(
+            parse_hotkey("ctrl+alt+left"),
+            Some((MOD_CONTROL | MOD_ALT, 0x25))
+        );
+        for text in [
+            "Strg+Alt+Hoch",
+            "Strg+Alt+Runter",
+            "Strg+Alt+Links",
+            "Strg+Alt+Rechts",
+        ] {
+            let (mods, vk) = parse_hotkey(text).unwrap();
+            assert_eq!(format_hotkey(mods, vk).as_deref(), Some(text));
+        }
+        assert_eq!(step_rate(0, 1), 1);
+        assert_eq!(step_rate(10, 1), 10);
+        assert_eq!(step_rate(-10, -1), -10);
+        assert_eq!(step_volume(100, 10), 100);
+        assert_eq!(step_volume(95, 10), 100);
+        assert_eq!(step_volume(5, -10), 0);
+        assert_eq!(step_volume(50, -10), 40);
+    }
+
+    #[test]
+    fn old_config_gets_default_speed_keys() {
+        let cfg = Config::parse("rate=2\nhotkey_read=Strg+Alt+R\n");
+        assert_eq!(cfg.hotkey_faster, "Strg+Alt+Hoch");
+        assert_eq!(cfg.hotkey_slower, "Strg+Alt+Runter");
+        assert_eq!(cfg.hotkey_louder, "Strg+Alt+Rechts");
+        assert_eq!(cfg.hotkey_quieter, "Strg+Alt+Links");
     }
 
     #[test]

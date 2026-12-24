@@ -2,7 +2,16 @@
 
 Alle nennenswerten Änderungen an Hedgie (bis 0.5 „Vorleser“). Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
-## Unveröffentlicht
+## 0.11.0 – 2026-12-24
+
+- Neu: **Tempo und Lautstärke per Tastenkombination** – Strg+Alt+Pfeil hoch/runter ändert das Tempo um eine Stufe, Strg+Alt+Pfeil rechts/links die Lautstärke um 10 Prozentpunkte, auch während des Vorlesens, ohne dass es abbricht. Eine kurze Meldung zeigt den neuen Wert; er wird gemerkt. Windows-Stimmen übernehmen die Änderung sofort, KI-Stimmen die Lautstärke sofort und das Tempo ab dem nächsten Satz. Die Tasten stehen in `settings.ini` (`hotkey_faster`, `hotkey_slower`, `hotkey_louder`, `hotkey_quieter`); Pfeiltasten sind dort jetzt als „Hoch“, „Runter“, „Links“, „Rechts“ erlaubt
+- Intern: Der Programmcode ist aufgeräumt – der große Programmkern ist nach Aufgaben auf mehrere Dateien verteilt (Vorlesen, Dokument, Menüs, Tastenkürzel, KI, Diktat, Einstellungen); für Nutzer ändert sich nichts
+
+## 0.10.1 – 2026-12-24
+
+- Behoben: Der Bau der Setup-Datei bei GitHub brach ab (Installationsprogramm-Baukasten in falscher Version angefordert). Inhaltlich entspricht 0.10.1 der Version 0.10.0, die deshalb keine Setup-Datei bekam
+
+Änderungen von 0.10:
 
 - Neu: Die im Wörterbuch eingetragene **Aussprache** wird beim Vorlesen (Windows- und KI-Stimmen) und beim Speichern als Audio verwendet, z. B. „GPO“ → „Ge Pe O“. Ersetzt werden nur ganze Wörter (Groß-/Kleinschreibung beachtet); die Markierung beim Mitlesen bleibt am Originaltext
 - Behoben: Beim Diktieren gingen Wörter verloren – leise Wortanfänge, kurze Ein-Wort-Sätze wie „Ja.“, eine leise Stimme direkt nach dem Start, das letzte Wort beim Beenden und Teile sehr langer Sätze ohne Pause. Außerdem verschluckt Hedgie keine echten Sätze mehr, nur weil sie „Copyright“ oder „Untertitel“ enthalten

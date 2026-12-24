@@ -30,6 +30,8 @@ Voraussetzung ist Windows 10 oder 11 (64 Bit).
 | Hedgie-Menü an der Mausposition | Strg+Rechtsklick oder Strg+Alt+M |
 | Text vom Bildschirm erkennen und vorlesen (Rahmen aufziehen) | Strg+Alt+O |
 | Diktieren in das Programm im Vordergrund (mit Officeassistent) | Strg+Alt+D |
+| Beim Vorlesen schneller / langsamer (eine Stufe) | Strg+Alt+Pfeil hoch / Pfeil runter |
+| Beim Vorlesen lauter / leiser (10 Prozentpunkte) | Strg+Alt+Pfeil rechts / Pfeil links |
 | Fenster öffnen | Linksklick auf das Symbol im Infobereich |
 | Menü mit Stimme, Geschwindigkeit, Einstellungen | Rechtsklick auf das Symbol |
 
@@ -161,6 +163,20 @@ powershell -ExecutionPolicy Bypass -File release.ps1
 
 Die Tests der Sprachausgabe sprechen stumm über das Standard-Audiogerät und brauchen mindestens eine installierte Windows-Stimme.
 
+### Prüfung vor dem Commit
+
+Die automatische Prüfung (CI, `.github/workflows/ci.yml`) macht drei Schritte. Lokal prüfst du
+dasselbe mit diesen Befehlen; alle drei müssen ohne Fehler und ohne Warnung durchlaufen:
+
+```powershell
+.\cargo.ps1 fmt --check
+.\cargo.ps1 clippy --all-targets -- -D warnings
+.\cargo.ps1 test -- --skip "tts::" --skip "mp3::" --skip "ocr::"
+```
+
+Die übersprungenen Tests brauchen Windows-Stimmen, Audiogerät bzw. Texterkennung, die der
+GitHub-Rechner nicht hat. `.\cargo.ps1 fmt` richtet die Formatierung selbst her.
+
 Geplante Erweiterungen stehen in [TODO.md](TODO.md), Änderungen je Version in [CHANGELOG.md](CHANGELOG.md).
 
 ## Veröffentlichen
@@ -169,7 +185,12 @@ Gebaut und veröffentlicht wird auf GitHub (dort gibt es Windows-Rechner). Der e
 git.va15.de spiegelt jeden Stand von `main` und alle Tags automatisch nach GitHub
 (Forgejo „Push-Mirror“). Die Abläufe auf git.va15.de sind abgeschaltet.
 
-- **Prüfung (CI):** läuft auf GitHub bei jedem Stand von `main` und bei Pull Requests.
+- **Prüfung (CI):** läuft auf GitHub bei jedem dort ankommenden Push und bei Pull Requests. Da nur `main` und Tags
+  von git.va15.de gespiegelt werden, wird in der Praxis jeder Stand von `main` geprüft, nicht aber
+  der Arbeits-Branch.
+- **Testversion nach jedem Meilenstein:** Ist ein Meilenstein abgeschlossen, wird vor dem Test-Todo an den Projektleiter eine
+  Testfassung gebaut und in Klaus unter „Downloads für deine Tests“ bereitgestellt (Setup und ZIP, immer mit denselben Titeln,
+  Version z. B. „0.10-test (0.10.1)“). Das Test-Todo verlinkt die Downloads.
 - **Testfassung bauen (nichts wird öffentlich):** auf GitHub unter *Actions → Release → Run workflow*
   starten. Setup und portable ZIP liegen danach als Artefakt am Lauf.
 - **Öffentliche Version:** Versionsnummer in `Cargo.toml` und Abschnitt in `CHANGELOG.md` anpassen,

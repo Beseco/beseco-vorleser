@@ -1,5 +1,12 @@
 # Projektplan
 
+## 0.11 – Komfort beim Vorlesen
+
+- [x] [erledigt] Tempo und Lautstärke lassen sich beim Vorlesen per Tastenkombination ändern. Alle vier Kürzel können einzeln geändert oder abgeschaltet werden (Todo #2464, Todo #2465).
+- [x] [erledigt] Das Öffnen von Dateien und das Speichern von Hörbüchern haben eigene Programmteile. Die Bedienung bleibt gleich (Todo #2466).
+- [x] [erledigt] KI, Diktieren und Einstellungen haben eigene Programmteile. Die Bedienung bleibt gleich (Todo #2467).
+- [x] [erledigt] Der große Programmkern ist nach Aufgaben gegliedert (Vorlesen, Dokument, Menüs, Tastenkürzel); im Hauptprogramm bleiben Start und Verteilung. Die Bedienung bleibt gleich (Todo #2468).
+
 ## 0.10 – Besser diktieren und vorlesen
 
 - [x] [erledigt] Das gemeinsame Wörterbuch lässt sich in den Einstellungen bearbeiten und bleibt nach dem Neustart erhalten (Todo #2304).

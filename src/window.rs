@@ -2625,7 +2625,10 @@ mod tests {
         if let Ok(path) = std::env::var("HEDGIE_SHOW_FILE") {
             let doc = crate::documents::extract(&path, |_, _| true).expect("Datei");
             let text = crate::to_crlf(&doc.text);
-            set_document(&text, &crate::doc_headings(&doc.text, &doc.headings));
+            set_document(
+                &text,
+                &crate::docload::doc_headings(&doc.text, &doc.headings),
+            );
             // Gleich nach der ersten Überschrift weiter unten, wie beim Mitlesen.
             let content = source().unwrap().content;
             assert_eq!(String::from_utf16_lossy(&content), text);

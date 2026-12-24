@@ -66,6 +66,7 @@ const HKM_SETRULES: u32 = WM_USER + 3;
 const HOTKEYF_SHIFT: u32 = 1;
 const HOTKEYF_CONTROL: u32 = 2;
 const HOTKEYF_ALT: u32 = 4;
+const HOTKEYF_EXT: u32 = 8;
 const TBM_GETPOS: u32 = WM_USER;
 const TBM_SETPOS: u32 = WM_USER + 5;
 const TBM_SETRANGE: u32 = WM_USER + 6;
@@ -253,6 +254,10 @@ pub struct Values {
     pub hotkey_menu: String,
     pub hotkey_ocr: String,
     pub hotkey_dictate: String,
+    pub hotkey_faster: String,
+    pub hotkey_slower: String,
+    pub hotkey_louder: String,
+    pub hotkey_quieter: String,
     pub mouse_menu: String,
     // Allgemein
     pub language: String,
@@ -316,7 +321,7 @@ struct Controls {
     test: HWND,
     status: HWND,
     // Tastenkürzel
-    hotkeys: [HWND; 5],
+    hotkeys: [HWND; 9],
     mouse: HWND,
     // Allgemein
     language: HWND,
@@ -773,13 +778,17 @@ pub fn open(owner: Option<HWND>, page: Page, values: Values, voices: Voices, cal
         b.page(Page::Shortcuts);
         b.note(t("settings.click_field_press_shortcut"), CX, CW, 1);
         b.next(36);
-        let mut hotkeys = [HWND::default(); 5];
+        let mut hotkeys = [HWND::default(); 9];
         let labels = [
             "prefs.hk_read",
             "prefs.hk_pause",
             "prefs.hk_menu",
             "prefs.hk_ocr",
             "prefs.hk_dictate",
+            "prefs.hk_faster",
+            "prefs.hk_slower",
+            "prefs.hk_louder",
+            "prefs.hk_quieter",
         ];
         for (slot, key) in hotkeys.iter_mut().zip(labels) {
             b.label_until(t(key), BX - 80);
@@ -1165,13 +1174,22 @@ unsafe fn fill(c: &Controls, values: &Values, voices: &Voices) {
         &values.hotkey_menu,
         &values.hotkey_ocr,
         &values.hotkey_dictate,
+        &values.hotkey_faster,
+        &values.hotkey_slower,
+        &values.hotkey_louder,
+        &values.hotkey_quieter,
     ];
     for (control, text) in c.hotkeys.iter().zip(texts) {
         // Ohne Zusatztaste wäre die Kombination ungültig; das Feld ergänzt dann Strg+Alt.
         let rules = LPARAM((HOTKEYF_CONTROL | HOTKEYF_ALT) as isize);
         SendMessageW(*control, HKM_SETRULES, Some(WPARAM(0x1 | 0x2)), Some(rules));
         if let Some((mods, vk)) = parse_hotkey(text).filter(|(mods, _)| mods & MOD_WIN == 0) {
-            let mut flags = 0;
+            // Die Pfeiltasten liegen außerhalb des Ziffernblocks.
+            let mut flags = if matches!(vk, 0x25..=0x28) {
+                HOTKEYF_EXT
+            } else {
+                0
+            };
             for (modifier, flag) in [
                 (MOD_SHIFT, HOTKEYF_SHIFT),
                 (MOD_CONTROL, HOTKEYF_CONTROL),
@@ -1508,6 +1526,10 @@ unsafe fn save(c: &Controls) {
         &original.hotkey_menu,
         &original.hotkey_ocr,
         &original.hotkey_dictate,
+        &original.hotkey_faster,
+        &original.hotkey_slower,
+        &original.hotkey_louder,
+        &original.hotkey_quieter,
     ];
     let mut hotkeys = Vec::new();
     for (control, original) in c.hotkeys.iter().zip(originals) {
@@ -1567,6 +1589,10 @@ unsafe fn save(c: &Controls) {
         correction_custom: text(c.custom),
         assistant: checked(c.assistant),
         provider,
+        hotkey_quieter: hotkeys.pop().unwrap_or_default(),
+        hotkey_louder: hotkeys.pop().unwrap_or_default(),
+        hotkey_slower: hotkeys.pop().unwrap_or_default(),
+        hotkey_faster: hotkeys.pop().unwrap_or_default(),
         hotkey_dictate: hotkeys.pop().unwrap_or_default(),
         hotkey_ocr: hotkeys.pop().unwrap_or_default(),
         hotkey_menu: hotkeys.pop().unwrap_or_default(),
@@ -1830,34 +1856,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 #[test]
 #[ignore = "Öffnet ein Windows-Fenster und setzt den Prozess auf schreibgeschützt. Einzeln ausführen."]
 fn dictionary_window() {
-    crate::config::set_read_only();
-    crate::i18n::init("de");
-    let values = crate::settings_values(
-        &crate::config::Config::default(),
-        Provider {
-            kind: Kind::None,
-            url: String::new(),
-            key: String::new(),
-            model: String::new(),
-        },
-        false,
-    );
-    let voices = Voices {
-        items: vec![],
-        selected: None,
-        rates: vec![],
-        rate: 0,
-    };
-    let callbacks = Callbacks {
-        on_voice: |_, _| {},
-        on_sample: || {},
-        on_ai_voices: || {},
-        on_dict_setup: || {},
-        on_ai_setup: || {},
-        on_save: |_| {},
-    };
-    open(None, Page::Dictionary, values, voices, callbacks);
-    let c = CONTROLS.with(|cell| cell.get()).unwrap();
+    let c = open_test_page(Page::Dictionary, |_| {});
     let d = c.dictionary;
     let command = |id: u32, code: u32| unsafe {
         SendMessageW(
@@ -1886,4 +1885,64 @@ fn dictionary_window() {
     command(ID_DELETE_WORD, 0);
     assert!(crate::lexicon::entries().is_empty());
     command(ID_CANCEL, 0);
+}
+
+#[cfg(test)]
+fn open_test_page(page: Page, on_save: fn(Values)) -> Controls {
+    crate::config::set_read_only();
+    crate::i18n::init("de");
+    let values = crate::settings_values(
+        &crate::config::Config::default(),
+        Provider {
+            kind: Kind::None,
+            url: String::new(),
+            key: String::new(),
+            model: String::new(),
+        },
+        false,
+    );
+    let voices = Voices {
+        items: vec![],
+        selected: None,
+        rates: vec![],
+        rate: 0,
+    };
+    let callbacks = Callbacks {
+        on_voice: |_, _| {},
+        on_sample: || {},
+        on_ai_voices: || {},
+        on_dict_setup: || {},
+        on_ai_setup: || {},
+        on_save,
+    };
+    open(None, page, values, voices, callbacks);
+    CONTROLS.with(|cell| cell.get()).unwrap()
+}
+
+#[test]
+#[ignore = "Öffnet ein Windows-Fenster. Einzeln ausführen."]
+fn shortcut_window() {
+    use std::cell::Cell;
+    thread_local! { static SAVED: Cell<bool> = const { Cell::new(false) }; }
+    let c = open_test_page(Page::Shortcuts, |v| {
+        assert_eq!(v.hotkey_faster, "Strg+Alt+F9");
+        assert_eq!(v.hotkey_slower, "Strg+Alt+Runter");
+        assert_eq!(v.hotkey_louder, "Strg+Alt+Rechts");
+        assert!(v.hotkey_quieter.is_empty());
+        SAVED.set(true);
+    });
+    unsafe {
+        assert_eq!(read_hotkey(c.hotkeys[5], "").unwrap(), "Strg+Alt+Hoch");
+        assert_eq!(read_hotkey(c.hotkeys[8], "").unwrap(), "Strg+Alt+Links");
+        let key = 0x78 | ((HOTKEYF_CONTROL | HOTKEYF_ALT) << 8);
+        SendMessageW(
+            c.hotkeys[5],
+            HKM_SETHOTKEY,
+            Some(WPARAM(key as usize)),
+            None,
+        );
+        SendMessageW(c.hotkeys[8], HKM_SETHOTKEY, Some(WPARAM(0)), None);
+        save(&c);
+    }
+    assert!(SAVED.get());
 }

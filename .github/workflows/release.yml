@@ -26,7 +26,16 @@ jobs:
           rustup show
 
       - name: Inno Setup
-        run: choco install innosetup --version 6.4.3 --no-progress -y
+        # Das Windows-Image bringt Inno Setup schon mit (neuer als jede feste Version): dann nur die Version ins Log schreiben.
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($iscc) {
+            Write-Host "Inno Setup schon vorhanden: $iscc"
+            choco list --local-only innosetup
+          } else {
+            choco install innosetup --version 6.7.1 --allow-downgrade --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup konnte nicht installiert werden." }
+          }
 
       # Die Tests von Sprachausgabe, MP3-Export und Texterkennung brauchen Windows-Stimmen, ein
       # Audiogerät, Media Foundation und die Windows-Texterkennung; auf dem Build-Server fehlt das.

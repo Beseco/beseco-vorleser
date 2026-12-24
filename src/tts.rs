@@ -162,19 +162,27 @@ impl Tts {
         }
     }
 
-    /// Gilt bei KI-Stimmen ab dem nächsten Vorlesen.
+    /// Bei KI-Stimmen ab dem nächsten Satz.
     pub fn set_rate(&mut self, rate: i32) {
         self.rate = rate.clamp(-10, 10);
         unsafe {
             let _ = self.voice.SetRate(self.rate);
         }
+        // Laufende KI-Stimme: gilt ab dem nächsten Satz.
+        if let Some(session) = &self.session {
+            session.set_rate(self.rate);
+        }
     }
 
-    /// Lautstärke in Prozent; gilt bei KI-Stimmen ab dem nächsten Vorlesen.
+    /// Lautstärke in Prozent; wirkt auch beim laufenden Vorlesen.
     pub fn set_volume(&mut self, volume: u32) {
         self.volume = volume.min(100);
         unsafe {
             let _ = self.voice.SetVolume(self.volume as u16);
+        }
+        // Laufende KI-Stimme: sofort.
+        if let Some(session) = &self.session {
+            session.set_volume(self.volume);
         }
     }
 
