@@ -19,7 +19,9 @@ mod config;
 mod dictation;
 mod dictbar;
 mod dictsetup;
+mod docload;
 mod documents;
+mod export;
 mod history;
 mod http;
 mod i18n;
@@ -49,6 +51,11 @@ mod update;
 mod window;
 mod zip;
 
+use docload::{
+    chapter_label, chapter_step, forget_recent, load_file, on_file_loaded, open_file, DocChapter,
+    OpenDoc,
+};
+use export::{export_chapters, on_wav_done, save_audio};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -66,8 +73,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::Dialogs::{
-    GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
-    OPENFILENAMEW,
+    GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -281,33 +287,6 @@ struct App {
     chapters: Vec<DocChapter>,
 }
 
-/// Ein Kapitel im Textfeld; die Stelle wird wie ein Lesezeichen wiedergefunden, auch wenn sich
-/// der Text verschoben hat.
-struct DocChapter {
-    title: String,
-    level: u8,
-    mark: reading::Mark,
-}
-
-/// Eine gelesene Datei, fertig fürs Textfeld.
-struct LoadedFile {
-    path: String,
-    /// Kennung für den Lesestand ([`reading::file_key`]).
-    key: Option<String>,
-    text: String,
-    chapters: Vec<documents::Chapter>,
-    /// Überschriften für die Darstellung im Textblatt.
-    headings: Vec<documents::Heading>,
-}
-
-/// Die Datei, deren Text gerade im Fenster steht.
-struct OpenDoc {
-    hidden: bool,
-    path: String,
-    key: String,
-    bookmarks: Vec<reading::Mark>,
-}
-
 #[derive(Clone, Copy)]
 struct Follow {
     /// Position des gesprochenen Textes im Textfeld.
@@ -363,9 +342,7 @@ thread_local! {
     static PENDING_WAV: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Ergebnis des Hintergrund-Threads, der eine Datei liest bzw. einen Ausschnitt erkennt.
-static LOADED_FILE: std::sync::Mutex<Option<Result<LoadedFile, String>>> =
-    std::sync::Mutex::new(None);
+/// Ergebnis der Texterkennung eines Ausschnitts.
 static RECOGNIZED: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
 static AI_RESULT: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
 /// Die KI arbeitet gerade.
@@ -2593,62 +2570,6 @@ impl App {
     }
 }
 
-/// Menüeintrag für ein Kapitel: eingerückt nach Ebene, gekürzt, `&` verdoppelt.
-fn chapter_label(chapter: &DocChapter) -> String {
-    let mut title: String = chapter.title.chars().take(70).collect();
-    if title.len() < chapter.title.len() {
-        title.push_str(" …");
-    }
-    let indent = "    ".repeat(chapter.level.saturating_sub(1) as usize);
-    format!("{indent}{}", title.replace('&', "&&"))
-}
-
-/// Ziel für „Nächstes/Voriges Kapitel“ bei Lesestelle `pos`; `starts` aufsteigend. Zurück geht
-/// es an den Anfang des laufenden Kapitels, kurz nach dem Anfang an den des vorigen.
-fn chapter_step(starts: &[u32], pos: u32, forward: bool) -> Option<u32> {
-    if forward {
-        return starts.iter().copied().find(|s| *s > pos);
-    }
-    let before: Vec<u32> = starts.iter().copied().filter(|s| *s <= pos).collect();
-    match before.as_slice() {
-        [.., previous, current] if pos - current < 3 => Some(*previous),
-        [current] if pos - current < 3 => None,
-        [.., current] => Some(*current),
-        [] => None,
-    }
-}
-
-/// Überschriften einer gelesenen Datei als Bereiche im Textfeld (UTF-16 mit CR LF).
-fn doc_headings(text: &str, headings: &[documents::Heading]) -> Vec<richtext::Heading> {
-    let ats: Vec<usize> = headings.iter().flat_map(|h| [h.at, h.end]).collect();
-    let positions = documents::utf16_crlf_positions(text, &ats);
-    headings
-        .iter()
-        .zip(positions.chunks(2))
-        .map(|(h, pos)| (pos[0], pos[1], h.level))
-        .collect()
-}
-
-/// Kapitel einer gelesenen Datei als Stellen im Textfeld (`content`: dessen Inhalt). `text` ist
-/// der Text, auf den sich die Positionen der Kapitel beziehen.
-fn doc_chapters(text: &str, chapters: Vec<documents::Chapter>, content: &[u16]) -> Vec<DocChapter> {
-    let ats: Vec<usize> = chapters.iter().map(|c| c.at).collect();
-    let positions = documents::utf16_crlf_positions(text, &ats);
-    chapters
-        .into_iter()
-        .zip(positions)
-        .take(CHAPTER_LIMIT)
-        .map(|(chapter, pos)| DocChapter {
-            title: chapter.title,
-            level: chapter.level,
-            mark: reading::Mark {
-                pos,
-                snippet: reading::snippet(content, pos),
-            },
-        })
-        .collect()
-}
-
 /// Untermenü „Letzte Diktate“: Anklicken kopiert in die Zwischenablage. `base` wie bei den
 /// übrigen Menüs.
 unsafe fn append_history_menu(menu: HMENU, base: u32) {
@@ -2807,19 +2728,6 @@ fn show_menu(hwnd: HWND, selection: Option<Option<String>>) {
     if cmd != 0 {
         run(cmd, selection.flatten());
     }
-}
-
-fn forget_recent(path: Option<&str>) {
-    with_app(|app| {
-        reading::forget_recent(path);
-        // Späteres Speichern der offenen Datei darf den Eintrag nicht wieder einblenden.
-        if let Some(doc) = &mut app.doc {
-            if path.is_none_or(|p| p == doc.path) {
-                doc.hidden = true;
-            }
-        }
-        app.refresh_menu_bar();
-    });
 }
 
 /// Führt einen Befehl aus Tray-Menü, Menüleiste oder Tastenkürzel aus. Befehle, die eigene
@@ -3004,195 +2912,6 @@ fn on_ocr_done() {
         Some(Err(error)) => tray::balloon(app.hwnd, APP_NAME_TEXT, &error),
         _ => tray::balloon(app.hwnd, APP_NAME_TEXT, t("app.no_text_recognized")),
     });
-}
-
-/// Lädt eine Datei ins Textfeld (über Datei → Öffnen oder durch Hineinziehen). Gelesen wird
-/// im Hintergrund; PDFs und Bilder laufen über die Texterkennung und können dauern.
-fn load_file(path: String) {
-    // Aufnahmen werden abgeschrieben (Officeassistent).
-    if audio::is_audio(&path) {
-        transcribe(path);
-        return;
-    }
-    let owner = window::visible();
-    let message = if !documents::is_supported(&path) && !path.to_lowercase().ends_with(".doc") {
-        Some(t("app.only_text_files"))
-    } else if LOADING.swap(true, Ordering::Relaxed) {
-        Some(t("app.still_loading"))
-    } else {
-        None
-    };
-    if let Some(message) = message {
-        unsafe {
-            MessageBoxW(owner, &HSTRING::from(message), APP_NAME, MB_ICONINFORMATION);
-        }
-        return;
-    }
-    let Some(hwnd) = with_app(|app| app.hwnd.0 as isize) else {
-        return;
-    };
-    let edges_ai = path
-        .to_lowercase()
-        .ends_with(".pdf")
-        .then(page_edges_provider)
-        .flatten();
-    window::set_title(Some(t("app.loading_title")));
-    std::thread::spawn(move || {
-        ocr::init_thread();
-        let post = |msg: u32, wparam: usize, lparam: isize| unsafe {
-            let _ = PostMessageW(
-                Some(HWND(hwnd as *mut _)),
-                msg,
-                WPARAM(wparam),
-                LPARAM(lparam),
-            );
-        };
-        let progress = |page: u32, pages: u32| {
-            post(WM_FILE_PROGRESS, page as usize, pages as isize);
-            true
-        };
-        // Ein Fehler beim Einlesen (z. B. eine ungewöhnlich gebaute Datei) darf Hedgie nicht
-        // beenden: Er wird zur Meldung „Datei lässt sich nicht lesen“.
-        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match edges_ai {
-            // PDF mit KI-Prüfung: erst die schnelle Erkennung, dann fragt die KI nach dem Rest.
-            Some(provider) => documents::pdf_pages(&path, progress).map(|(mut pages, outline)| {
-                if documents::SKIP_PAGE_EDGES.load(Ordering::Relaxed) {
-                    documents::strip_edges(&mut pages);
-                }
-                if pages.len() >= 2 {
-                    if let Ok(lines) = provider.page_edges(&documents::page_edges(&pages, 3)) {
-                        documents::remove_lines(&mut pages, &lines, 3);
-                    }
-                }
-                documents::pdf_document(pages, &outline)
-            }),
-            None => documents::extract(&path, progress),
-        }));
-        let result = read
-            .unwrap_or_else(|_| Err(t("app.file_unreadable").to_string()))
-            .and_then(|doc| {
-                if doc.text.trim().is_empty() {
-                    Err(t("err.no_text_in_file").to_string())
-                } else {
-                    Ok(doc)
-                }
-            })
-            .map(|doc| LoadedFile {
-                key: reading::file_key(&path),
-                path: path.clone(),
-                text: doc.text,
-                chapters: doc.chapters,
-                headings: doc.headings,
-            });
-        *LOADED_FILE.lock().unwrap() = Some(result);
-        post(WM_FILE_LOADED, 0, 0);
-    });
-}
-
-/// Soll die KI beim Öffnen einer PDF Kopf- und Fußzeilen suchen? Bei einem Cloud-Anbieter nur
-/// nach Rückfrage, weil dabei die Ränder jeder Seite übertragen werden.
-fn page_edges_provider() -> Option<ai::Provider> {
-    let provider =
-        with_app(|app| (app.cfg.assistant && app.cfg.page_edges_ai).then(|| app.provider()))??;
-    if !provider.is_ready() {
-        return None;
-    }
-    if provider.kind == ai::Kind::OpenAi {
-        let question = HSTRING::from(t("app.page_edges_question").replace("{}", &provider.url));
-        let answer = unsafe {
-            MessageBoxW(
-                window::visible(),
-                &question,
-                APP_NAME,
-                MB_YESNO | MB_ICONQUESTION,
-            )
-        };
-        if answer != IDYES {
-            return None;
-        }
-    }
-    Some(provider)
-}
-
-fn on_file_loaded() {
-    LOADING.store(false, Ordering::Relaxed);
-    window::set_title(None);
-    match LOADED_FILE.lock().unwrap().take() {
-        Some(Ok(file)) => {
-            // Vorher den Lesestand der bisherigen Datei merken.
-            with_app(|app| {
-                app.stop();
-                app.leave_doc();
-            });
-            let text = to_crlf(&file.text);
-            window::set_document(&text, &doc_headings(&file.text, &file.headings));
-            window::show();
-            let content: Vec<u16> = text.encode_utf16().collect();
-            let chapters = doc_chapters(&file.text, file.chapters, &content);
-            let pos =
-                with_app(|app| app.open_doc(file.path, file.key, chapters, &content)).unwrap_or(0);
-            window::mark(pos, pos);
-        }
-        Some(Err(error)) => unsafe {
-            MessageBoxW(
-                window::visible(),
-                &HSTRING::from(error),
-                APP_NAME,
-                MB_ICONINFORMATION,
-            );
-        },
-        None => {}
-    }
-}
-
-fn open_file() {
-    let mut file = [0u16; 1024];
-    // Dateitypen für den Dialog, je Eintrag Name und Muster, getrennt durch Nullzeichen.
-    let all: Vec<String> = documents::EXTENSIONS
-        .iter()
-        .map(|e| format!("*.{e}"))
-        .collect();
-    let all = all.join(";");
-    let types = [
-        (t("app.all_supported"), all.as_str()),
-        ("Word (*.docx)", "*.docx"),
-        ("OpenDocument (*.odt)", "*.odt"),
-        ("PDF (*.pdf)", "*.pdf"),
-        ("RTF (*.rtf)", "*.rtf"),
-        ("E-Book (*.epub)", "*.epub"),
-        ("HTML (*.html, *.htm)", "*.html;*.htm;*.xhtml"),
-        (
-            t("app.images"),
-            "*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif",
-        ),
-        (t("app.text_files"), "*.txt;*.md;*.csv"),
-        (
-            t("app.recordings"),
-            "*.mp3;*.m4a;*.aac;*.wav;*.wma;*.flac;*.ogg;*.opus;*.mp4;*.m4v;*.webm",
-        ),
-    ];
-    let mut filter = String::new();
-    for (name, pattern) in types {
-        filter.push_str(&format!("{name}\0{pattern}\0"));
-    }
-    filter.push('\0');
-    let filter: Vec<u16> = filter.encode_utf16().collect();
-    let mut dialog = OPENFILENAMEW {
-        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: window::visible().unwrap_or_default(),
-        lpstrFilter: PCWSTR(filter.as_ptr()),
-        lpstrFile: PWSTR(file.as_mut_ptr()),
-        nMaxFile: file.len() as u32,
-        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
-        ..Default::default()
-    };
-    if unsafe { GetOpenFileNameW(&mut dialog) }.as_bool() {
-        let len = file
-            .iter()
-            .position(|&unit| unit == 0)
-            .unwrap_or(file.len());
-        load_file(String::from_utf16_lossy(&file[..len]));
-    }
 }
 
 /// Dateiauswahl für eine Aufnahme.
@@ -3701,326 +3420,6 @@ fn open_settings(page: settings::Page) {
     settings::open(window::visible(), page, values, voices, callbacks);
 }
 
-/// Fragt nach einem Dateinamen und schreibt den Text des Fensters als MP3- oder WAV-Datei.
-fn save_audio() {
-    let owner = window::visible();
-    let Some(text) = window::text() else {
-        unsafe {
-            MessageBoxW(
-                owner,
-                &HSTRING::from(t("app.text_field_empty")),
-                APP_NAME,
-                MB_ICONINFORMATION,
-            );
-        }
-        return;
-    };
-    let mut file = [0u16; 520];
-    for (slot, unit) in file.iter_mut().zip("Hedgie.mp3".encode_utf16()) {
-        *slot = unit;
-    }
-    let mut dialog = OPENFILENAMEW {
-        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: owner.unwrap_or_default(),
-        lpstrFilter: w!("MP3 (*.mp3)\0*.mp3\0WAV (*.wav)\0*.wav\0"),
-        lpstrFile: PWSTR(file.as_mut_ptr()),
-        nMaxFile: file.len() as u32,
-        // Ohne angegebene Endung hängt der Dialog die des gewählten Dateityps an.
-        lpstrDefExt: w!("mp3"),
-        Flags: OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST,
-        ..Default::default()
-    };
-    if !unsafe { GetSaveFileNameW(&mut dialog) }.as_bool() {
-        return;
-    }
-    let len = file
-        .iter()
-        .position(|&unit| unit == 0)
-        .unwrap_or(file.len());
-    let path = String::from_utf16_lossy(&file[..len]);
-    let Some((hwnd, voice, rate, text)) = with_app(|app| {
-        (
-            app.hwnd.0 as isize,
-            app.tts.current_voice_id(),
-            app.tts.current_rate(),
-            app.prepare(text),
-        )
-    }) else {
-        return;
-    };
-    // Die Synthese läuft auf einem eigenen Thread, damit das Fenster bedienbar bleibt.
-    PENDING_WAV.with(|cell| *cell.borrow_mut() = Some(path.clone()));
-    window::set_title(Some(t("app.saving_title")));
-    with_app(|app| app.refresh_menu_bar());
-    std::thread::spawn(move || {
-        let saved = unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let mp3 = path.to_lowercase().ends_with(".mp3");
-            if mp3 {
-                save_mp3(voice.as_deref(), rate, &text, &path)
-            } else {
-                tts::save_wav(voice.as_deref(), rate, &text, &path).is_ok()
-            }
-        };
-        unsafe {
-            let _ = PostMessageW(
-                Some(HWND(hwnd as *mut _)),
-                WM_WAV_DONE,
-                WPARAM(saved as usize),
-                LPARAM(0),
-            );
-        }
-    });
-}
-
-/// Spricht `text` in eine MP3-Datei. Erst als WAV in einen eigenen Ordner, dann umwandeln. Nicht
-/// in %TEMP%: Dort halten manche Virenscanner (Trend Micro Apex One) solche Zwischendateien für
-/// Ransomware. COM muss auf dem Thread schon laufen.
-fn save_mp3(voice: Option<&str>, rate: i32, text: &str, path: &str) -> bool {
-    let cache = std::env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Vorleser")
-        .join("cache");
-    let _ = std::fs::create_dir_all(&cache);
-    let wav = cache.join("export.wav");
-    let saved = tts::save_wav(voice, rate, text, &wav.to_string_lossy()).is_ok()
-        && mp3::wav_to_mp3(&wav, path).is_ok();
-    let _ = std::fs::remove_file(&wav);
-    saved
-}
-
-/// Ein Stück Text für den kapitelweisen Export.
-#[derive(Debug, PartialEq)]
-struct ExportPart {
-    title: String,
-    start: u32,
-    end: u32,
-}
-
-/// Teilt den Text an den Kapiteln (Position, Ebene, Titel) für den Export. Geteilt wird an der
-/// obersten Ebene, die mindestens zwei Kapitel hat (sonst an allen). Text vor dem ersten Kapitel
-/// wird ein eigenes Stück `intro`; Stücke ohne Text fallen weg.
-fn export_parts(content: &[u16], chapters: &[(u32, u8, String)], intro: &str) -> Vec<ExportPart> {
-    let len = content.len() as u32;
-    let level = (1..=3)
-        .find(|l| chapters.iter().filter(|c| c.1 <= *l).count() >= 2)
-        .unwrap_or(3);
-    let mut starts: Vec<(u32, &str)> = chapters
-        .iter()
-        .filter(|c| c.1 <= level)
-        .map(|c| (c.0.min(len), c.2.as_str()))
-        .collect();
-    starts.sort_by_key(|s| s.0);
-    starts.dedup_by_key(|s| s.0);
-    if starts.first().is_some_and(|s| s.0 > 0) {
-        starts.insert(0, (0, intro));
-    }
-    let has_text = |start: u32, end: u32| {
-        String::from_utf16_lossy(&content[start as usize..end as usize])
-            .chars()
-            .any(char::is_alphanumeric)
-    };
-    let mut parts = Vec::new();
-    for (i, (start, title)) in starts.iter().enumerate() {
-        let end = starts.get(i + 1).map_or(len, |next| next.0);
-        if has_text(*start, end) {
-            parts.push(ExportPart {
-                title: title.to_string(),
-                start: *start,
-                end,
-            });
-        }
-    }
-    parts
-}
-
-/// Dateiname für ein Kapitel: „<Name> - 03 - <Titel>.mp3“, ohne Zeichen, die Windows in
-/// Dateinamen nicht erlaubt.
-fn chapter_file_name(stem: &str, number: usize, total: usize, title: &str) -> String {
-    let width = total.to_string().len().max(2);
-    let title: String = title
-        .chars()
-        .map(|c| {
-            if c.is_control() || "<>:\"/\\|?*".contains(c) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .take(60)
-        .collect();
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    let title = title.trim_end_matches(['.', ' ']);
-    if title.is_empty() {
-        format!("{stem} - {number:0width$}.mp3")
-    } else {
-        format!("{stem} - {number:0width$} - {title}.mp3")
-    }
-}
-
-/// Speichert jedes Kapitel als eigene MP3-Datei im Ordner der gewählten Datei; ihr Name wird zum
-/// Anfang der Dateinamen. Titel, Name und Nummer kommen als ID3-Tag in die Dateien.
-fn export_chapters() {
-    let owner = window::visible();
-    let Some(source) = window::source() else {
-        return;
-    };
-    let Some((parts, name)) = with_app(|app| {
-        let chapters: Vec<(u32, u8, String)> = app
-            .chapters
-            .iter()
-            .map(|c| {
-                (
-                    reading::find_mark(&source.content, &c.mark),
-                    c.level,
-                    c.title.clone(),
-                )
-            })
-            .collect();
-        let name = app.doc.as_ref().and_then(|doc| {
-            std::path::Path::new(&doc.path)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-        });
-        (
-            export_parts(&source.content, &chapters, t("app.chapter_intro")),
-            name.unwrap_or_else(|| "Hedgie".to_string()),
-        )
-    }) else {
-        return;
-    };
-    if parts.is_empty() {
-        unsafe {
-            MessageBoxW(
-                owner,
-                &HSTRING::from(t("app.text_field_empty")),
-                APP_NAME,
-                MB_ICONINFORMATION,
-            );
-        }
-        return;
-    }
-    let mut file = [0u16; 520];
-    let suggestion: String = name
-        .chars()
-        .map(|c| if "<>:\"/\\|?*".contains(c) { ' ' } else { c })
-        .take(200)
-        .collect();
-    for (slot, unit) in file
-        .iter_mut()
-        .zip(format!("{suggestion}.mp3").encode_utf16())
-    {
-        *slot = unit;
-    }
-    let title = HSTRING::from(t("app.export_chapters_title"));
-    let mut dialog = OPENFILENAMEW {
-        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: owner.unwrap_or_default(),
-        lpstrFilter: w!("MP3 (*.mp3)\0*.mp3\0"),
-        lpstrFile: PWSTR(file.as_mut_ptr()),
-        nMaxFile: file.len() as u32,
-        lpstrTitle: PCWSTR(title.as_ptr()),
-        lpstrDefExt: w!("mp3"),
-        Flags: OFN_PATHMUSTEXIST,
-        ..Default::default()
-    };
-    if !unsafe { GetSaveFileNameW(&mut dialog) }.as_bool() {
-        return;
-    }
-    let len = file
-        .iter()
-        .position(|&unit| unit == 0)
-        .unwrap_or(file.len());
-    let chosen = std::path::PathBuf::from(String::from_utf16_lossy(&file[..len]));
-    let folder = chosen
-        .parent()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_default();
-    let stem = chosen
-        .file_stem()
-        .map_or_else(|| name.clone(), |s| s.to_string_lossy().into_owned());
-    let total = parts.len();
-    let files: Vec<String> = parts
-        .iter()
-        .enumerate()
-        .map(|(i, part)| {
-            folder
-                .join(chapter_file_name(&stem, i + 1, total, &part.title))
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    if files.iter().any(|f| std::path::Path::new(f).exists()) {
-        let question =
-            HSTRING::from(t("app.export_overwrite").replace("{}", &folder.to_string_lossy()));
-        if unsafe { MessageBoxW(owner, &question, APP_NAME, MB_YESNO | MB_ICONQUESTION) } != IDYES {
-            return;
-        }
-    }
-    let Some((hwnd, voice, rate, texts)) = with_app(|app| {
-        let texts: Vec<String> = parts
-            .iter()
-            .map(|p| {
-                app.prepare(String::from_utf16_lossy(
-                    &source.content[p.start as usize..p.end as usize],
-                ))
-            })
-            .collect();
-        (
-            app.hwnd.0 as isize,
-            app.tts.current_voice_id(),
-            app.tts.current_rate(),
-            texts,
-        )
-    }) else {
-        return;
-    };
-    let titles: Vec<String> = parts.into_iter().map(|p| p.title).collect();
-    PENDING_WAV.with(|cell| *cell.borrow_mut() = Some(folder.to_string_lossy().into_owned()));
-    window::set_title(Some(t("app.saving_title")));
-    with_app(|app| app.refresh_menu_bar());
-    std::thread::spawn(move || {
-        let post = |msg: u32, wparam: usize, lparam: isize| unsafe {
-            let _ = PostMessageW(
-                Some(HWND(hwnd as *mut _)),
-                msg,
-                WPARAM(wparam),
-                LPARAM(lparam),
-            );
-        };
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        }
-        let mut saved = true;
-        for (i, ((text, title), path)) in texts.iter().zip(&titles).zip(&files).enumerate() {
-            post(WM_EXPORT_PROGRESS, i + 1, total as isize);
-            if !save_mp3(voice.as_deref(), rate, text, path) {
-                saved = false;
-                break;
-            }
-            let _ = mp3::tag_file(path, title, &stem, i + 1, total);
-        }
-        post(WM_WAV_DONE, saved as usize, 0);
-    });
-}
-
-fn on_wav_done(saved: bool) {
-    window::set_title(None);
-    let path = PENDING_WAV
-        .with(|cell| cell.borrow_mut().take())
-        .unwrap_or_default();
-    with_app(|app| app.refresh_menu_bar());
-    let (message, icon) = if saved {
-        (format!("{}\n{path}", t("app.saved")), MB_ICONINFORMATION)
-    } else {
-        (t("app.audio_file_could_not").to_string(), MB_ICONERROR)
-    };
-    unsafe {
-        MessageBoxW(window::visible(), &HSTRING::from(message), APP_NAME, icon);
-    }
-}
-
 fn open_url(url: &str) {
     unsafe {
         ShellExecuteW(
@@ -4507,94 +3906,5 @@ mod tests {
         assert_eq!(speed_label(0), "1,0×");
         assert_eq!(speed_label(2), "1,2×");
         assert_eq!(speed_label(-6), "0,5×");
-    }
-
-    #[test]
-    fn steps_through_chapters() {
-        let starts = [10, 50, 90];
-        assert_eq!(chapter_step(&starts, 0, true), Some(10));
-        assert_eq!(chapter_step(&starts, 50, true), Some(90));
-        assert_eq!(chapter_step(&starts, 95, true), None);
-        // Zurück: an den Anfang des laufenden Kapitels, direkt am Anfang ins vorige.
-        assert_eq!(chapter_step(&starts, 70, false), Some(50));
-        assert_eq!(chapter_step(&starts, 51, false), Some(10));
-        assert_eq!(chapter_step(&starts, 10, false), None);
-        assert_eq!(chapter_step(&starts, 5, false), None);
-        assert_eq!(chapter_step(&[], 5, true), None);
-    }
-
-    #[test]
-    fn splits_text_for_chapter_export() {
-        let text: Vec<u16> = "Vorwort. Eins: Text. Eins-a. Zwei: Text."
-            .encode_utf16()
-            .collect();
-        let chapter = |pos: u32, level: u8, title: &str| (pos, level, title.to_string());
-        let chapters = [
-            chapter(9, 1, "Eins"),
-            chapter(21, 2, "Eins-a"),
-            chapter(29, 1, "Zwei"),
-        ];
-        let part = |title: &str, start: u32, end: u32| ExportPart {
-            title: title.into(),
-            start,
-            end,
-        };
-        // Geteilt wird an Ebene 1; der Text davor wird ein eigenes Stück.
-        assert_eq!(
-            export_parts(&text, &chapters, "Anfang"),
-            vec![
-                part("Anfang", 0, 9),
-                part("Eins", 9, 29),
-                part("Zwei", 29, 40)
-            ]
-        );
-        // Nur ein Kapitel auf Ebene 1: dann an Ebene 2.
-        let chapters = [
-            chapter(0, 1, "Buch"),
-            chapter(9, 2, "Eins"),
-            chapter(29, 2, "Zwei"),
-        ];
-        assert_eq!(
-            export_parts(&text, &chapters, "Anfang"),
-            vec![
-                part("Buch", 0, 9),
-                part("Eins", 9, 29),
-                part("Zwei", 29, 40)
-            ]
-        );
-        // Leere Stücke fallen weg.
-        let blank: Vec<u16> = "  \r\nText".encode_utf16().collect();
-        assert_eq!(
-            export_parts(&blank, &[chapter(4, 1, "A")], "Anfang"),
-            vec![part("A", 4, 8)]
-        );
-    }
-
-    #[test]
-    fn names_chapter_files() {
-        assert_eq!(
-            chapter_file_name("Buch", 3, 12, "Kapitel 3: Wer? Was/Wie..."),
-            "Buch - 03 - Kapitel 3 Wer Was Wie.mp3"
-        );
-        assert_eq!(
-            chapter_file_name("Buch", 7, 120, "A\tB"),
-            "Buch - 007 - A B.mp3"
-        );
-        assert_eq!(chapter_file_name("Buch", 1, 2, "???"), "Buch - 01.mp3");
-    }
-
-    #[test]
-    fn places_chapters_in_the_text_field() {
-        let text = "Vorwort\nKapitel & Ende\nText";
-        let content: Vec<u16> = to_crlf(text).encode_utf16().collect();
-        let chapters = vec![documents::Chapter {
-            title: "Kapitel & Ende".into(),
-            level: 2,
-            at: 8,
-        }];
-        let placed = doc_chapters(text, chapters, &content);
-        assert_eq!(placed[0].mark.pos, 9);
-        assert_eq!(placed[0].mark.snippet, "Kapitel & Ende");
-        assert_eq!(chapter_label(&placed[0]), "    Kapitel && Ende");
     }
 }

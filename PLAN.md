@@ -3,6 +3,7 @@
 ## 0.11 – Komfort beim Vorlesen
 
 - [x] [erledigt] Tempo und Lautstärke lassen sich beim Vorlesen per Tastenkombination ändern. Alle vier Kürzel können einzeln geändert oder abgeschaltet werden (Todo #2464, Todo #2465).
+- [x] [erledigt] Das Öffnen von Dateien und das Speichern von Hörbüchern haben eigene Programmteile. Die Bedienung bleibt gleich (Todo #2466).
 
 ## 0.10 – Besser diktieren und vorlesen
 
